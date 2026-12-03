@@ -9,3 +9,159 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum VehicleType {
+  BICYCLE
+  MOTORCYCLE
+  CAR
+  VAN
+  TRUCK
+}
+
+enum DriverStatus {
+  AVAILABLE
+  BUSY
+  OFFLINE
+  SUSPENDED
+}
+
+enum OrderStatus {
+  PENDING
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+model City {
+  id          Int                                    @id @default(autoincrement())
+  name        String                                 @db.VarChar(255)
+  countryCode String                                 @map("country_code") @db.Char(2)
+  boundary    Unsupported("geometry(Polygon, 4326)")
+  createdAt   DateTime                               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  deliveryZones   DeliveryZone[]
+  restrictedAreas RestrictedArea[]
+  warehouses      Warehouse[]
+
+  @@index([boundary], type: Gist, map: "cities_boundary_gist_idx")
+  @@map("cities")
+}
+
+model DeliveryZone {
+  id        Int                                    @id @default(autoincrement())
+  cityId    Int                                    @map("city_id")
+  name      String                                 @db.VarChar(255)
+  baseFee   Decimal                                @map("base_fee") @db.Decimal(12, 2)
+  geom      Unsupported("geometry(Polygon, 4326)")
+  createdAt DateTime                               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  city City @relation(fields: [cityId], references: [id], onDelete: Cascade)
+
+  @@index([cityId])
+  @@index([geom], type: Gist, map: "delivery_zones_geom_gist_idx")
+  @@map("delivery_zones")
+}
+
+model RestrictedArea {
+  id         Int                                    @id @default(autoincrement())
+  cityId     Int                                    @map("city_id")
+  reason     String                                 @db.VarChar(255)
+  isActive   Boolean                                @default(true) @map("is_active")
+  validUntil DateTime?                              @map("valid_until") @db.Timestamptz(6)
+  geom       Unsupported("geometry(Polygon, 4326)")
+
+  city City @relation(fields: [cityId], references: [id], onDelete: Cascade)
+
+  @@index([cityId])
+  @@index([geom], type: Gist, map: "restricted_areas_geom_gist_idx")
+  @@map("restricted_areas")
+}
+
+model Warehouse {
+  id        Int                                  @id @default(autoincrement())
+  cityId    Int                                  @map("city_id")
+  name      String                               @db.VarChar(255)
+  capacity  Int
+  location  Unsupported("geometry(Point, 4326)")
+  createdAt DateTime                             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  city   City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  orders Order[]
+
+  @@index([cityId])
+  @@index([location], type: Gist, map: "warehouses_location_gist_idx")
+  @@map("warehouses")
+}
+
+model Customer {
+  id            Int                                   @id @default(autoincrement())
+  fullName      String                                @map("full_name") @db.VarChar(255)
+  phone         String                                @unique @db.VarChar(32)
+  streetAddress String                                @map("street_address") @db.Text
+  addressPoint  Unsupported("geometry(Point, 4326)")? @map("address_point")
+  createdAt     DateTime                              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  orders Order[]
+
+  @@index([addressPoint], type: Gist, map: "customers_address_point_gist_idx")
+  @@map("customers")
+}
+
+model Driver {
+  id              Int                                   @id @default(autoincrement())
+  fullName        String                                @map("full_name") @db.VarChar(255)
+  vehicleType     VehicleType                           @map("vehicle_type")
+  status          DriverStatus                          @default(AVAILABLE)
+  currentLocation Unsupported("geometry(Point, 4326)")? @map("current_location")
+  updatedAt       DateTime                              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  orders  Order[]
+  gpsLogs DriverGpsLog[]
+
+  @@index([currentLocation], type: Gist, map: "drivers_current_location_gist_idx")
+  @@map("drivers")
+}
+
+model Order {
+  id            Int                                        @id @default(autoincrement())
+  warehouseId   Int                                        @map("warehouse_id")
+  customerId    Int                                        @map("customer_id")
+  driverId      Int?                                       @map("driver_id")
+  status        OrderStatus                                @default(PENDING)
+  deliveryFee   Decimal                                    @map("delivery_fee") @db.Decimal(12, 2)
+  deliveryRoute Unsupported("geometry(LineString, 4326)")? @map("delivery_route")
+  createdAt     DateTime                                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  deliveredAt   DateTime?                                  @map("delivered_at") @db.Timestamptz(6)
+
+  warehouse Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  customer  Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  driver    Driver?        @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  gpsLogs   DriverGpsLog[]
+
+  @@index([warehouseId])
+  @@index([customerId])
+  @@index([driverId])
+  @@index([status])
+  @@index([deliveryRoute], type: Gist, map: "orders_delivery_route_gist_idx")
+  @@map("orders")
+}
+
+model DriverGpsLog {
+  id            BigInt                               @id @default(autoincrement())
+  driverId      Int                                  @map("driver_id")
+  orderId       Int?                                 @map("order_id")
+  speedKmh      Decimal                              @map("speed_kmh") @db.Decimal(6, 2)
+  recordedPoint Unsupported("geometry(Point, 4326)") @map("recorded_point")
+  recordedAt    DateTime                             @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  order  Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([driverId])
+  @@index([orderId])
+  @@index([recordedAt])
+  @@index([recordedPoint], type: Gist, map: "driver_gps_logs_recorded_point_gist_idx")
+  @@map("driver_gps_logs")
+}
