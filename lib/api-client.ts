@@ -5,6 +5,10 @@ import type {
   DeliveryZone,
   Driver,
   DriverGpsLog,
+  LiveAssignment,
+  LiveDriverPosition,
+  LiveSnapshot,
+  LiveZoneEvent,
   MapData,
   Order,
   QueryMetrics,
@@ -154,4 +158,40 @@ export async function runQuery(
     `/api/queries/${endpoint[kind]}?${params.toString()}`
   )
   return response.data
+}
+
+export async function getLiveDrivers(): Promise<LiveDriverPosition[]> {
+  const res = await request<{ drivers: LiveDriverPosition[] }>("/api/live/drivers")
+  return res.drivers
+}
+
+export async function getLiveZoneEvents(limit = 100): Promise<LiveZoneEvent[]> {
+  const res = await request<{ events: LiveZoneEvent[] }>(`/api/live/zone-events?limit=${limit}`)
+  return res.events
+}
+
+export async function getLiveAssignments(limit = 100): Promise<LiveAssignment[]> {
+  const res = await request<{ assignments: LiveAssignment[] }>(`/api/live/assignments?limit=${limit}`)
+  return res.assignments
+}
+
+export async function getProducerStatus() {
+  return request<{ running: boolean; sentPositions?: number; sentOrders?: number; lastError?: string | null; loopCount?: number; speedFactor?: number }>("/api/stream/control")
+}
+
+export async function controlProducer(action: "start" | "stop") {
+  return request<{ ok: boolean; running: boolean }>("/api/stream/control", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  })
+}
+
+export function openLiveStream(onSnapshot: (snap: LiveSnapshot) => void, onError?: (err: unknown) => void) {
+  const es = new EventSource("/api/stream/live")
+  es.addEventListener("snapshot", (e) => {
+    try { onSnapshot(JSON.parse((e as MessageEvent).data)) } catch (err) { onError?.(err) }
+  })
+  es.onerror = (err) => onError?.(err)
+  return () => es.close()
 }

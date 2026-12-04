@@ -165,3 +165,51 @@ model DriverGpsLog {
   @@index([recordedPoint], type: Gist, map: "driver_gps_logs_recorded_point_gist_idx")
   @@map("driver_gps_logs")
 }
+
+model DriverPositionLatest {
+  driverId      Int                                  @id @map("driver_id")
+  lat           Float
+  lon           Float
+  speedKmh      Decimal                              @map("speed_kmh") @db.Decimal(6, 2)
+  heading       Float                                @default(0)
+  status        DriverStatus                         @default(AVAILABLE)
+  geom          Unsupported("geometry(Point, 4326)")
+  lastEventId   String                               @unique @map("last_event_id") @db.Uuid
+  recordedAt    DateTime                             @map("recorded_at") @db.Timestamptz(6)
+  updatedAt     DateTime                             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([geom], type: Gist, map: "driver_positions_latest_geom_gist_idx")
+  @@index([status])
+  @@index([recordedAt])
+  @@map("driver_positions_latest")
+}
+
+model ZoneEvent {
+  eventId     String   @id @map("event_id") @db.Uuid
+  driverId    Int      @map("driver_id")
+  zoneId      Int      @map("zone_id")
+  eventType   String   @map("event_type") @db.VarChar(16)
+  recordedAt  DateTime @map("recorded_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([driverId])
+  @@index([zoneId])
+  @@index([recordedAt])
+  @@map("zone_events")
+}
+
+model DispatchAssignment {
+  eventId     String   @id @map("event_id") @db.Uuid
+  orderId     Int      @map("order_id")
+  driverId    Int      @map("driver_id")
+  distanceM   Float    @map("distance_m")
+  rank        Int
+  recordedAt  DateTime @map("recorded_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([orderId, driverId, rank], map: "dispatch_assignments_order_driver_rank_key")
+  @@index([orderId])
+  @@index([driverId])
+  @@index([recordedAt])
+  @@map("dispatch_assignments")
+}
