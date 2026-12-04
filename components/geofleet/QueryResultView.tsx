@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/table"
 import type { OrderStatus } from "@/lib/geofleet-types"
 import type { QueryResult } from "@/lib/spatialQueries"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 interface QueryResultViewProps {
@@ -27,15 +28,16 @@ interface QueryResultViewProps {
 }
 
 function EmptyResult() {
+  const { t } = useI18n()
   return (
     <Empty className="border border-dashed border-border bg-muted/25 p-4">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <MapPin />
         </EmptyMedia>
-        <EmptyTitle>No result yet</EmptyTitle>
+        <EmptyTitle>{t("result.emptyTitle")}</EmptyTitle>
         <EmptyDescription className="text-xs">
-          Run this spatial query to highlight matches on the map.
+          {t("result.emptyDesc")}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -70,6 +72,7 @@ function VehicleBadge({ type }: { type: "BIKE" | "SCOOTER" | "VAN" }) {
 }
 
 export function QueryResultView({ result }: QueryResultViewProps) {
+  const { t } = useI18n()
   if (!result) {
     return <EmptyResult />
   }
@@ -84,10 +87,10 @@ export function QueryResultView({ result }: QueryResultViewProps) {
                 #
               </TableHead>
               <TableHead className="h-8 text-[10px] uppercase">
-                Courier
+                {t("result.courier")}
               </TableHead>
               <TableHead className="h-8 text-[10px] uppercase">
-                Distance
+                {t("result.distance")}
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -123,7 +126,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-terracotta" />
           <div>
             <p className="text-xs font-semibold text-foreground">
-              Point outside all district polygons
+              {t("result.outsideTitle")}
             </p>
             <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
               {result.point[0].toFixed(5)}, {result.point[1].toFixed(5)}
@@ -138,7 +141,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
-              Matched district
+              {t("result.matchedDistrict")}
             </p>
             <p className="mt-1 text-lg leading-tight font-semibold text-foreground">
               {result.zone.name}
@@ -149,7 +152,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
           </div>
           <div className="text-right">
             <p className="text-[10px] tracking-wide text-muted-foreground uppercase">
-              Base fee
+              {t("result.baseFee")}
             </p>
             <p className="font-mono text-lg font-semibold text-terracotta">
               {result.zone.baseFee}
@@ -171,8 +174,10 @@ export function QueryResultView({ result }: QueryResultViewProps) {
     if (result.rows.length === 0) {
       return (
         <div className="rounded-lg border border-border bg-muted/30 p-4 text-center text-xs text-muted-foreground">
-          No active orders inside {result.radiusKm.toFixed(1)} km of{" "}
-          {result.warehouse.name}.
+          {t("result.noOrdersRadius", {
+            radius: result.radiusKm.toFixed(1),
+            warehouse: result.warehouse.name,
+          })}
         </div>
       )
     }
@@ -182,15 +187,15 @@ export function QueryResultView({ result }: QueryResultViewProps) {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="h-8 text-[10px] uppercase">Order</TableHead>
+              <TableHead className="h-8 text-[10px] uppercase">{t("result.order")}</TableHead>
               <TableHead className="h-8 text-[10px] uppercase">
-                Customer
+                {t("result.customer")}
               </TableHead>
               <TableHead className="h-8 text-[10px] uppercase">
-                Status
+                {t("result.status")}
               </TableHead>
-              <TableHead className="h-8 text-right text-[10px] uppercase">
-                Dist.
+              <TableHead className="h-8 text-end text-[10px] uppercase">
+                {t("result.dist")}
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -206,7 +211,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
                 <TableCell className="py-2">
                   <OrderStatusBadge status={row.order.status} />
                 </TableCell>
-                <TableCell className="py-2 text-right font-mono text-[11px] font-semibold tabular-nums">
+                <TableCell className="py-2 text-end font-mono text-[11px] font-semibold tabular-nums">
                   {row.distanceKm.toFixed(2)}
                 </TableCell>
               </TableRow>
@@ -222,7 +227,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
       return (
         <div className="flex items-center gap-2 rounded-lg border border-sage/30 bg-sage/8 p-3 text-xs text-sage">
           <CheckCircle2 className="size-4" />
-          No active route intersects a restricted polygon.
+          {t("result.noConflicts")}
         </div>
       )
     }
@@ -232,7 +237,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
         <div className="flex items-center justify-between border-b border-[#B3261E]/20 px-3 py-2">
           <span className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-[#B3261E] uppercase">
             <AlertTriangle className="size-3.5" />
-            {result.rows.length} route conflicts
+            {result.rows.length} {t("result.routeConflicts")}
           </span>
           <Badge className="h-5 bg-[#B3261E] px-1.5 font-mono text-[10px] text-white">
             ST_Intersects
@@ -252,7 +257,7 @@ export function QueryResultView({ result }: QueryResultViewProps) {
                   {row.area.reason}
                 </p>
                 <p className="mt-0.5 text-[10px] text-muted-foreground">
-                  {row.order.status.replace("_", " ")} · fee{" "}
+                  {row.order.status.replace("_", " ")} · {t("result.fee")}{" "}
                   {row.order.deliveryFee} MAD
                 </p>
               </div>
@@ -269,13 +274,13 @@ export function QueryResultView({ result }: QueryResultViewProps) {
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
             <TableHead className="h-8 text-[10px] uppercase">
-              District
+              {t("result.district")}
             </TableHead>
-            <TableHead className="h-8 text-right text-[10px] uppercase">
-              Deliveries
+            <TableHead className="h-8 text-end text-[10px] uppercase">
+              {t("result.deliveries")}
             </TableHead>
-            <TableHead className="h-8 text-right text-[10px] uppercase">
-              Avg route
+            <TableHead className="h-8 text-end text-[10px] uppercase">
+              {t("result.avgRoute")}
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -290,10 +295,10 @@ export function QueryResultView({ result }: QueryResultViewProps) {
                   {row.zone.baseFee} MAD base fee
                 </p>
               </TableCell>
-              <TableCell className="py-2 text-right font-mono text-xs font-semibold tabular-nums">
+              <TableCell className="py-2 text-end font-mono text-xs font-semibold tabular-nums">
                 {row.totalDeliveries}
               </TableCell>
-              <TableCell className="py-2 text-right font-mono text-xs text-muted-foreground tabular-nums">
+              <TableCell className="py-2 text-end font-mono text-xs text-muted-foreground tabular-nums">
                 {row.avgRouteKm.toFixed(2)} km
               </TableCell>
             </TableRow>

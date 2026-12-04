@@ -3,6 +3,7 @@
 import { DatabaseZap, TableProperties } from "lucide-react"
 
 import { useAnimatedNumber } from "@/hooks/use-animated-number"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 interface LatencyBadgeProps {
@@ -22,6 +23,7 @@ export function LatencyBadge({
   planNodeType,
   rowsScanned,
 }: LatencyBadgeProps) {
+  const { t } = useI18n()
   const animated = useAnimatedNumber(ms)
   const Icon = gistOn ? DatabaseZap : TableProperties
 
@@ -56,14 +58,14 @@ export function LatencyBadge({
             {running ? "..." : animated.toFixed(1)}
           </span>
           <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-            ms
+            {t("latency.ms")}
           </span>
         </div>
         <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
           {planNodeType ??
-            (gistOn ? "GiST indexes active" : "GiST indexes inactive")}
+            (gistOn ? t("latency.gistActive") : t("latency.gistInactive"))}
           {rowsScanned !== undefined
-            ? ` · ${rowsScanned.toLocaleString()} rows`
+            ? ` · ${rowsScanned.toLocaleString()} ${t("latency.rows")}`
             : ""}
         </p>
       </div>

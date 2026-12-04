@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useEffect, useMemo } from "react"
+import { memo, useCallback, useEffect, useMemo, useState } from "react"
 import L from "leaflet"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Bike, MapPin, Truck, Warehouse as WarehouseIcon } from "lucide-react"
@@ -22,7 +22,7 @@ import type { Coord } from "@/lib/geofleet-types"
 import type { SpatialEntities } from "@/lib/api-client"
 import type { QueryResult } from "@/lib/spatialQueries"
 import type { QueryKind } from "@/lib/spatialQueries"
-import { cn } from "@/lib/utils"
+import { useI18n } from "@/lib/i18n"
 
 export interface LayerState {
   zones: boolean
@@ -40,7 +40,7 @@ interface MapCanvasProps {
   activeQuery: QueryKind
   result: QueryResult | null
   layers: LayerState
-  onToggleLayer: (key: keyof LayerState) => void
+  liveDrivers?: Array<{driverId:number;lat:number;lon:number;status:string;speedKmh:number}>
   onMapClick: (point: Coord) => void
 }
 
@@ -119,6 +119,45 @@ function point([lat, lon]: Coord): L.LatLngExpression {
   return [lat, lon]
 }
 
+const STATUS_COLORS: Record<string, { color: string; fill: string }> = {
+  AVAILABLE: { color: "#2F855A", fill: "#48BB78" },
+  BUSY: { color: "#C05621", fill: "#ED8936" },
+  OFFLINE: { color: "#718096", fill: "#A0AEC0" },
+}
+
+function statusColor(status: string) {
+  return STATUS_COLORS[status] ?? STATUS_COLORS.OFFLINE
+}
+
+type LiveDriver = { driverId: number; lat: number; lon: number; status: string; speedKmh: number }
+
+function clusterDrivers(drivers: LiveDriver[], zoom: number) {
+  if (zoom >= 13) return { clusters: [] as Array<{ lat: number; lon: number; count: number; statuses: Record<string, number> }>, singles: drivers }
+  const cell = zoom <= 11 ? 0.025 : 0.012
+  const buckets = new Map<string, { lat: number; lon: number; count: number; statuses: Record<string, number>; first?: LiveDriver }>()
+  for (const d of drivers) {
+    const k = `${Math.floor(d.lat / cell)}:${Math.floor(d.lon / cell)}`
+    const b = buckets.get(k)
+    if (b) { b.lat += d.lat; b.lon += d.lon; b.count++; b.statuses[d.status] = (b.statuses[d.status] ?? 0) + 1; b.first = undefined }
+    else buckets.set(k, { lat: d.lat, lon: d.lon, count: 1, statuses: { [d.status]: 1 }, first: d })
+  }
+  const clusters: Array<{ lat: number; lon: number; count: number; statuses: Record<string, number> }> = []
+  const singles: LiveDriver[] = []
+  for (const b of buckets.values()) {
+    if (b.count === 1 && b.first) singles.push(b.first)
+    else clusters.push({ lat: b.lat / b.count, lon: b.lon / b.count, count: b.count, statuses: b.statuses })
+  }
+  return { clusters, singles }
+}
+
+function ZoomWatcher({ onZoom }: { onZoom: (z: number) => void }) {
+  const map = useMapEvents({
+    zoomend() { onZoom(map.getZoom()) },
+  })
+  useEffect(() => { onZoom(map.getZoom()) }, [map, onZoom])
+  return null
+}
+
 function MapClickHandler({
   onMapClick,
 }: {
@@ -145,7 +184,7 @@ function FitCorridor({
     ]
     const bounds = L.latLngBounds(points.map(point))
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [28, 28] })
-  }, [map])
+  }, [deliveryZones, map, warehouses])
 
   return null
 }
@@ -231,9 +270,12 @@ function MapCanvas({
   activeQuery,
   result,
   layers,
-  onToggleLayer,
+  liveDrivers = [],
   onMapClick,
 }: MapCanvasProps) {
+  const { t } = useI18n()
+  const [zoom, setZoom] = useState(11)
+  const onZoom = useCallback((z: number) => setZoom(z), [])
   const {
     city,
     customers,
@@ -334,6 +376,10 @@ function MapCanvas({
 
   return (
     <div className="relative h-full min-h-[440px] w-full overflow-hidden bg-secondary dark:bg-[#17201b]">
+      <div className="pointer-events-none absolute start-3 top-3 z-[500] rounded-md border border-border/80 bg-card/90 px-2.5 py-2 text-[10px] shadow-sm backdrop-blur">
+        <p className="font-semibold text-foreground">{t("map.title")}</p>
+        <p className="text-muted-foreground">{t("map.hint")}</p>
+      </div>
       <MapContainer
         center={[33.635, -7.5]}
         zoom={11}
@@ -344,6 +390,7 @@ function MapCanvas({
         scrollWheelZoom
         wheelPxPerZoomLevel={240}
         wheelDebounceTime={100}
+        preferCanvas
         className="h-full w-full"
       >
         <TileLayer
@@ -355,6 +402,7 @@ function MapCanvas({
         <FitCorridor deliveryZones={deliveryZones} warehouses={warehouses} />
         <FocusResult result={result} />
         <MapClickHandler onMapClick={onMapClick} />
+        <ZoomWatcher onZoom={onZoom} />
         <ZoomControl position="bottomright" />
 
         <Polygon
@@ -383,27 +431,33 @@ function MapCanvas({
                     weight: active ? 3.5 : 1.5,
                     opacity: active ? 0.95 : 0.55,
                     fillColor: active ? TERRACOTTA : SAGE,
-                    fillOpacity: active ? 0.24 : stats ? 0.16 : 0.09,
+                    fillOpacity: active ? 0.22 : stats ? 0.16 : 0.12,
                   }}
                 >
-                  <Tooltip
-                    permanent
-                    direction="center"
-                    className="gf-zone-label"
-                    opacity={1}
-                  >
-                    <div className="gf-zone-chip">
-                      <p className="gf-zone-name">{zone.name}</p>
-                      {stats ? (
-                        <p className="gf-zone-sub">
-                          {stats.total} deliveries · {stats.avg.toFixed(1)} km
-                          avg
-                        </p>
-                      ) : (
-                        <p className="gf-zone-sub">{zone.baseFee} MAD base</p>
-                      )}
-                    </div>
-                  </Tooltip>
+                  {active || stats ? (
+                    <Tooltip
+                      permanent
+                      direction="center"
+                      className="gf-zone-label"
+                      opacity={1}
+                    >
+                      <div className="gf-zone-chip">
+                        <p className="gf-zone-name">{zone.name}</p>
+                        {stats ? (
+                          <p className="gf-zone-sub">
+                            {stats.total} · {stats.avg.toFixed(1)} km
+                          </p>
+                        ) : (
+                          <p className="gf-zone-sub">{zone.baseFee} MAD</p>
+                        )}
+                      </div>
+                    </Tooltip>
+                  ) : (
+                    <Tooltip sticky className="gf-info-tooltip">
+                      <p className="font-semibold">{zone.name}</p>
+                      <p className="text-muted-foreground">{zone.baseFee} MAD</p>
+                    </Tooltip>
+                  )}
                 </Polygon>
               )
             })
@@ -440,7 +494,10 @@ function MapCanvas({
           : null}
 
         {layers.routes
-          ? orders.map((order) => {
+          ? orders
+              .filter((o) => overlay.flaggedOrderIds.has(o.id) || o.status === "IN_TRANSIT")
+              .slice(0, 250)
+              .map((order) => {
               const flagged = overlay.flaggedOrderIds.has(order.id)
               return (
                 <Polyline
@@ -448,19 +505,24 @@ function MapCanvas({
                   positions={order.deliveryRoute.map(point)}
                   pathOptions={{
                     color: flagged ? ALERT : SAGE,
-                    weight: flagged ? 5 : 2,
-                    opacity: flagged ? 0.95 : 0.5,
+                    weight: flagged ? 5 : 1.6,
+                    opacity: flagged ? 0.95 : 0.35,
                     dashArray: flagged ? "8 5" : undefined,
                     lineCap: "round",
                   }}
                 >
                   <Tooltip sticky className="gf-info-tooltip">
                     <p className="font-semibold">
-                      Order #{order.id} · {order.status.replace("_", " ")}
+                      {flagged ? t("map.routeAlert") : t("map.route")}: #{order.id}
                     </p>
                     <p className="text-muted-foreground">
-                      Fee {order.deliveryFee} MAD
+                      {order.status.replace("_", " ")} · {order.deliveryFee} MAD
                     </p>
+                    {order.deliveryRoute.length > 1 ? (
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        {order.deliveryRoute.length - 1} segment{order.deliveryRoute.length - 1 > 1 ? "s" : ""} · simulated route
+                      </p>
+                    ) : null}
                   </Tooltip>
                 </Polyline>
               )
@@ -468,16 +530,16 @@ function MapCanvas({
           : null}
 
         {layers.telemetry
-          ? driverGpsLogs.map((log) => (
+          ? driverGpsLogs.slice(0, 5000).map((log) => (
               <CircleMarker
                 key={`gps-${log.id}`}
                 center={point(log.recordedPoint)}
-                radius={2.3}
+                radius={2.0}
                 pathOptions={{
                   color: "#6B7A5A",
                   fillColor: "#6B7A5A",
-                  fillOpacity: 0.7,
-                  weight: 1,
+                  fillOpacity: 0.45,
+                  weight: 0.5,
                 }}
               />
             ))
@@ -505,7 +567,10 @@ function MapCanvas({
           : null}
 
         {layers.customers
-          ? customers.map((customer) => {
+          ? customers
+              .filter((c) => overlay.highlightCustomerIds.has(c.id) || c.id % 25 === 0)
+              .slice(0, 800)
+              .map((customer) => {
               const highlighted = overlay.highlightCustomerIds.has(customer.id)
               return (
                 <Marker
@@ -526,24 +591,75 @@ function MapCanvas({
           : null}
 
         {layers.drivers
-          ? drivers.map((driver) => {
-              const rank = overlay.highlightedDriverIds.get(driver.id)
-              return (
-                <Marker
-                  key={`driver-${driver.id}`}
-                  position={point(driver.currentLocation)}
-                  icon={driverIcon(driver.vehicleType, driver.status, rank)}
-                  zIndexOffset={rank ? 600 : 300}
-                >
-                  <Tooltip direction="top" offset={[0, -12]}>
-                    <p className="font-semibold">{driver.fullName}</p>
-                    <p className="text-muted-foreground">
-                      {driver.vehicleType} · {driver.status}
-                    </p>
-                  </Tooltip>
-                </Marker>
-              )
-            })
+          ? (liveDrivers.length > 0
+              ? (() => {
+                  const { clusters, singles } = clusterDrivers(liveDrivers, zoom)
+                  return (
+                    <>
+                      {clusters.map((c, i) => (
+                        <CircleMarker
+                          key={`cluster-${i}-${zoom}`}
+                          center={[c.lat, c.lon]}
+                          radius={Math.min(18, 8 + Math.sqrt(c.count))}
+                          pathOptions={{ color: "#3F503A", weight: 1.5, fillColor: "#3F503A", fillOpacity: 0.25 }}
+                        >
+                          <Tooltip direction="top" offset={[0, -4]}>
+                            <p className="font-semibold">{c.count} {t("map.liveDrivers")}</p>
+                            <p className="text-muted-foreground">A:{c.statuses.AVAILABLE ?? 0} B:{c.statuses.BUSY ?? 0} O:{c.statuses.OFFLINE ?? 0}</p>
+                          </Tooltip>
+                        </CircleMarker>
+                      ))}
+                      {singles.map((d) => {
+                        const sc = statusColor(d.status)
+                        return (
+                          <CircleMarker
+                            key={`live-driver-${d.driverId}`}
+                            center={[d.lat, d.lon]}
+                            radius={3.5}
+                            pathOptions={{ color: sc.color, weight: 1, fillColor: sc.fill, fillOpacity: 0.9 }}
+                          >
+                            <Tooltip direction="top" offset={[0, -4]}>
+                              <p className="font-semibold">Driver #{d.driverId}</p>
+                              <p className="text-muted-foreground">{d.status} · {d.speedKmh.toFixed(1)} km/h</p>
+                            </Tooltip>
+                          </CircleMarker>
+                        )
+                      })}
+                    </>
+                  )
+                })()
+              : drivers
+                  .filter((driver) => overlay.highlightedDriverIds.has(driver.id) || driver.status !== "OFFLINE")
+                  .slice(0, 300)
+                  .map((driver) => {
+                  const rank = overlay.highlightedDriverIds.get(driver.id)
+                  const sc = statusColor(driver.status)
+                  return rank ? (
+                    <Marker
+                      key={`driver-${driver.id}`}
+                      position={point(driver.currentLocation)}
+                      icon={driverIcon(driver.vehicleType, driver.status, rank)}
+                      zIndexOffset={600}
+                    >
+                      <Tooltip direction="top" offset={[0, -12]}>
+                        <p className="font-semibold">{driver.fullName}</p>
+                        <p className="text-muted-foreground">{driver.vehicleType} · {driver.status}</p>
+                      </Tooltip>
+                    </Marker>
+                  ) : (
+                    <CircleMarker
+                      key={`driver-${driver.id}`}
+                      center={point(driver.currentLocation) as [number,number]}
+                      radius={3}
+                      pathOptions={{ color: sc.color, weight: 1, fillColor: sc.fill, fillOpacity: 0.85 }}
+                    >
+                      <Tooltip direction="top" offset={[0, -4]}>
+                        <p className="font-semibold">{driver.fullName}</p>
+                        <p className="text-muted-foreground">{driver.vehicleType} · {driver.status}</p>
+                      </Tooltip>
+                    </CircleMarker>
+                  )
+                }))
           : null}
 
         {activeQuery === "q1" && result?.kind === "q1"
@@ -628,6 +744,18 @@ function MapCanvas({
           </Marker>
         ) : null}
       </MapContainer>
+      <div className="pointer-events-none absolute bottom-3 start-3 z-[500] min-w-44 rounded-md border border-border/80 bg-card/90 px-2.5 py-2 text-[10px] shadow-sm backdrop-blur">
+        <p className="mb-1.5 font-semibold text-foreground">{t("map.legend")}</p>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1.2">
+          <div className="flex items-center gap-2"><span className="size-2.5 shrink-0 rounded-full bg-[#48BB78]" /><span>{t("map.available")}</span></div>
+          <div className="flex items-center gap-2"><span className="size-2.5 shrink-0 rounded-full bg-[#ED8936]" /><span>{t("map.busy")}</span></div>
+          <div className="flex items-center gap-2"><span className="size-2.5 shrink-0 rounded-full bg-[#A0AEC0]" /><span>{t("map.offline")}</span></div>
+          <div className="flex items-center gap-2"><span className="h-0 w-4 shrink-0 border-t-2 border-sage" /><span>{t("map.route")}</span></div>
+          <div className="flex items-center gap-2"><span className="h-0 w-4 shrink-0 border-t-2 border-[#B3261E]" /><span>{t("map.routeAlert")}</span></div>
+          <div className="flex items-center gap-2"><span className="size-2.5 shrink-0 border border-dashed border-terracotta" /><span>{t("map.restricted")}</span></div>
+        </div>
+        <div className="mt-1.5 text-muted-foreground">{t("map.clusterHint")}</div>
+      </div>
     </div>
   )
 }

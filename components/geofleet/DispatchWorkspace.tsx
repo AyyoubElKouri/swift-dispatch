@@ -10,11 +10,13 @@ import type { LayerState } from "@/components/geofleet/MapCanvas"
 import {
   getIndexStatus,
   loadSpatialEntities,
+  openLiveStream,
   runQuery,
   toggleSpatialIndexes,
 } from "@/lib/api-client"
 import type { SpatialEntities } from "@/lib/api-client"
 import type { Coord } from "@/lib/geofleet-types"
+import { I18nProvider, useI18n } from "@/lib/i18n"
 import {
   QUERY_ORDER,
   type QueryKind,
@@ -27,7 +29,7 @@ const MapCanvas = dynamic(() => import("@/components/geofleet/MapCanvas"), {
     <div className="grid h-full min-h-[440px] place-items-center bg-secondary">
       <div className="flex flex-col items-center gap-2 text-muted-foreground">
         <MapPinned className="size-6 animate-pulse" />
-        <p className="text-xs">Preparing spatial canvas...</p>
+        <p className="text-xs">…</p>
       </div>
     </div>
   ),
@@ -37,10 +39,10 @@ const INITIAL_LAYERS: LayerState = {
   zones: true,
   restricted: true,
   warehouses: true,
-  customers: true,
+  customers: false,
   drivers: true,
-  routes: true,
-  telemetry: true,
+  routes: false,
+  telemetry: false,
 }
 
 type QueryOverride = {
@@ -50,7 +52,8 @@ type QueryOverride = {
   point?: Coord
 }
 
-export function DispatchWorkspace() {
+function DispatchWorkspaceContent() {
+  const { t } = useI18n()
   const [darkMode, setDarkMode] = useState(false)
   const [gistOn, setGistOn] = useState(false)
   const [indexBusy, setIndexBusy] = useState(false)
@@ -66,11 +69,12 @@ export function DispatchWorkspace() {
   const [q2CustomerId, setQ2CustomerId] = useState<number | null>(null)
   const [q2Target, setQ2Target] = useState({
     point: [33.6, -7.6] as Coord,
-    label: "Pinned map location",
+    label: "",
   })
   const [q3WarehouseId, setQ3WarehouseId] = useState(930001)
   const [q3Radius, setQ3Radius] = useState(2.5)
   const [layers, setLayers] = useState<LayerState>(INITIAL_LAYERS)
+  const [liveDrivers, setLiveDrivers] = useState<Array<{driverId:number;lat:number;lon:number;status:string;speedKmh:number}>>([])
   const runningRef = useRef(false)
 
   const executeQuery = useCallback(
@@ -102,14 +106,14 @@ export function DispatchWorkspace() {
         setResults((previous) => ({ ...previous, [kind]: result }))
       } catch (error) {
         setQueryError(
-          error instanceof Error ? error.message : "Spatial query failed"
+          error instanceof Error ? error.message : t("workspace.queryFailed")
         )
       } finally {
         runningRef.current = false
         setRunning(null)
       }
     },
-    [q1WarehouseId, q2CustomerId, q2Target, q3Radius, q3WarehouseId]
+    [q1WarehouseId, q2CustomerId, q2Target, q3Radius, q3WarehouseId, t]
   )
 
   const executeQueryRef = useRef(executeQuery)
@@ -145,7 +149,7 @@ export function DispatchWorkspace() {
           setMapError(
             error instanceof Error
               ? error.message
-              : "Unable to connect to GeoFleet database"
+              : t("workspace.dbError")
           )
       }
     }
@@ -153,7 +157,7 @@ export function DispatchWorkspace() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [t])
 
   const handleToggleIndex = useCallback(
     async (checked: boolean) => {
@@ -167,7 +171,7 @@ export function DispatchWorkspace() {
         setQueryError(
           error instanceof Error
             ? error.message
-            : "Unable to change spatial indexes"
+            : t("workspace.indexError")
         )
         try {
           setGistOn((await getIndexStatus()).enabled)
@@ -178,7 +182,7 @@ export function DispatchWorkspace() {
         setIndexBusy(false)
       }
     },
-    [activeQuery, executeQuery]
+    [activeQuery, executeQuery, t]
   )
 
   const handleChangeQuery = useCallback(
@@ -204,12 +208,19 @@ export function DispatchWorkspace() {
   const handleMapClick = useCallback(
     (point: Coord) => {
       setQ2CustomerId(null)
-      setQ2Target({ point, label: "Pinned map location" })
+      setQ2Target({ point, label: t("q2.pinned") })
       setActiveQuery("q2")
       void executeQuery("q2", { point })
     },
-    [executeQuery]
+    [executeQuery, t]
   )
+
+  useEffect(() => {
+    const close = openLiveStream((snap) => {
+      setLiveDrivers(snap.drivers.map((d) => ({ driverId: d.driverId, lat: d.lat, lon: d.lon, status: d.status, speedKmh: d.speedKmh })))
+    })
+    return close
+  }, [])
 
   const handleToggleLayer = useCallback((key: keyof LayerState) => {
     setLayers((previous) => ({ ...previous, [key]: !previous[key] }))
@@ -225,7 +236,7 @@ export function DispatchWorkspace() {
 
   return (
     <div
-      className={`flex min-h-svh flex-col bg-background text-foreground lg:h-svh lg:overflow-hidden${darkMode ? "dark" : ""}`}
+      className={`flex min-h-svh flex-col bg-background text-foreground lg:h-svh lg:overflow-hidden${darkMode ? " dark" : ""}`}
     >
       <IndexToggleHeader
         darkMode={darkMode}
@@ -274,7 +285,7 @@ export function DispatchWorkspace() {
               {mapError ? (
                 <p role="alert">{mapError}</p>
               ) : (
-                <p>Loading live dispatch data…</p>
+                <p>{t("workspace.loadingData")}</p>
               )}
             </div>
           )}
@@ -289,17 +300,25 @@ export function DispatchWorkspace() {
                 activeQuery={activeQuery}
                 result={results[activeQuery] ?? null}
                 layers={layers}
-                onToggleLayer={handleToggleLayer}
+                liveDrivers={liveDrivers}
                 onMapClick={handleMapClick}
               />
             ) : (
               <div className="grid h-full min-h-[440px] place-items-center text-sm text-muted-foreground">
-                {mapError ? "Map data unavailable" : "Loading map data…"}
+                {mapError ? t("workspace.mapUnavailable") : t("workspace.loadingMap")}
               </div>
             )}
           </div>
         </section>
       </main>
     </div>
+  )
+}
+
+export function DispatchWorkspace() {
+  return (
+    <I18nProvider>
+      <DispatchWorkspaceContent />
+    </I18nProvider>
   )
 }

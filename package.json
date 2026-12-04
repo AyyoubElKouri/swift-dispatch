@@ -17,7 +17,11 @@
     "db:generate": "prisma generate",
     "db:seed": "node --experimental-strip-types scripts/seed.ts",
     "db:migrate": "prisma migrate dev",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "stream:up": "docker compose up -d db kafka kafka-init kafka-ui producer sedona",
+    "stream:producer": "docker compose up -d --build producer && docker compose logs -f producer",
+    "stream:sedona": "docker compose up -d --build sedona && docker compose logs -f sedona",
+    "stream:down": "docker compose down"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

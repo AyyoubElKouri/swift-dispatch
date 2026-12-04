@@ -115,3 +115,38 @@ export interface MapData {
   >
   telemetryRows: number
 }
+
+export interface LiveDriverPosition {
+  driverId: number
+  lat: number
+  lon: number
+  speedKmh: number
+  heading: number
+  status: DriverStatus
+  recordedAt: string
+}
+
+export interface LiveZoneEvent {
+  eventId: string
+  driverId: number
+  zoneId: number
+  eventType: "ENTER" | "EXIT"
+  recordedAt: string
+}
+
+export interface LiveAssignment {
+  eventId: string
+  orderId: number
+  driverId: number
+  distanceM: number
+  rank: number
+  recordedAt: string
+}
+
+export interface LiveSnapshot {
+  ts: string
+  drivers: LiveDriverPosition[]
+  events: LiveZoneEvent[]
+  assignments: LiveAssignment[]
+  metrics: { drivers: number; events: number; assignments: number }
+}
