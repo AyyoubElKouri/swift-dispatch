@@ -481,8 +481,8 @@ function MapCanvas({
                   <Tooltip sticky className="gf-info-tooltip">
                     <p className="font-semibold">{area.reason}</p>
                     <p className="text-muted-foreground">
-                      Restricted · until{" "}
-                      {new Date(area.validUntil).toLocaleDateString("en-GB", {
+                      {t("map.restrictedUntil")}{" "}
+                      {new Date(area.validUntil).toLocaleDateString("fr-FR", {
                         day: "2-digit",
                         month: "short",
                       })}
@@ -520,7 +520,11 @@ function MapCanvas({
                     </p>
                     {order.deliveryRoute.length > 1 ? (
                       <p className="mt-1 text-[10px] text-muted-foreground">
-                        {order.deliveryRoute.length - 1} segment{order.deliveryRoute.length - 1 > 1 ? "s" : ""} · simulated route
+                        {order.deliveryRoute.length - 1}{" "}
+                        {order.deliveryRoute.length - 1 > 1
+                          ? t("map.segments")
+                          : t("map.segment")}
+                        {" · "}{t("map.simulatedRoute")}
                       </p>
                     ) : null}
                   </Tooltip>
@@ -733,11 +737,11 @@ function MapCanvas({
           >
             <Tooltip permanent direction="top" offset={[0, -16]}>
               <p className="font-semibold">
-                {result.zone ? result.zone.name : "Outside all zones"}
+                {result.zone ? result.zone.name : t("map.outsideZones")}
               </p>
               <p className="text-muted-foreground">
                 {result.zone
-                  ? `${result.zone.baseFee} MAD base fee`
+                  ? `${t("map.fee")} ${result.zone.baseFee} MAD`
                   : result.label}
               </p>
             </Tooltip>
