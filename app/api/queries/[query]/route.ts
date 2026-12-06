@@ -17,7 +17,7 @@ function numberParam(value: string | null, fallback: number) {
 
 export async function GET(
   request: Request,
-  context: RouteContext<"/api/queries/[query]">
+  context: { params: Promise<{ query: string }> }
 ) {
   const { query } = await context.params
   const kind = queryNames[query]

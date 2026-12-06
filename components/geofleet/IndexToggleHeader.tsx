@@ -2,12 +2,13 @@
 
 import { Layers3, Moon, Sun } from "lucide-react"
 
+import { LanguageSwitcher } from "@/components/geofleet/LanguageSwitcher"
 import { LatencyBadge } from "@/components/geofleet/LatencyBadge"
 import { Switch } from "@/components/ui/switch"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import type { QueryKind } from "@/lib/spatialQueries"
 import type { QueryMetrics } from "@/lib/geofleet-types"
-import { QUERY_DEFS } from "@/lib/spatialQueries"
 
 interface IndexToggleHeaderProps {
   gistOn: boolean
@@ -34,6 +35,7 @@ export function IndexToggleHeader({
   indexBusy = false,
   telemetryRows,
 }: IndexToggleHeaderProps) {
+  const { t } = useI18n()
   return (
     <header className="border-b border-border bg-background/95 backdrop-blur">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3.5 lg:px-6">
@@ -45,18 +47,19 @@ export function IndexToggleHeader({
           <div className="min-w-0">
             <h1 className="truncate text-lg leading-tight font-semibold tracking-tight text-foreground">
               GeoFleet
-              <span className="ml-2 hidden font-normal text-muted-foreground sm:inline">
-                Spatial Dispatch &amp; PostGIS Benchmark
+              <span className="ms-2 hidden font-normal text-muted-foreground sm:inline">
+                {t("app.subtitle")}
               </span>
             </h1>
             <p className="mt-0.5 truncate text-[11px] tracking-wide text-muted-foreground uppercase">
-              Casablanca-Mohammedia corridor · {telemetryRows.toLocaleString()}{" "}
-              telemetry rows · PostGIS
+              {t("app.corridor")} · {telemetryRows.toLocaleString()}{" "}
+              {t("app.telemetryRows")} · PostGIS
             </p>
           </div>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ms-auto flex flex-wrap items-center gap-2">
+          <LanguageSwitcher />
           <div
             className={cn(
               "flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors",
@@ -67,7 +70,7 @@ export function IndexToggleHeader({
           >
             <div>
               <p className="text-[9px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
-                Spatial index (GiST)
+                {t("header.gist")}
               </p>
               <p
                 className={cn(
@@ -81,16 +84,16 @@ export function IndexToggleHeader({
                     gistOn ? "bg-sage" : "bg-terracotta"
                   )}
                 />
-                {gistOn ? "ON" : "OFF"}
+                {gistOn ? t("header.on") : t("header.off")}
                 <span className="font-normal text-muted-foreground">
-                  {gistOn ? "· index active" : "· sequential scan"}
+                  {gistOn ? t("header.indexActive") : t("header.seqScan")}
                 </span>
               </p>
             </div>
             <Switch
               checked={gistOn}
               onCheckedChange={onToggleIndex}
-              aria-label="Toggle GiST spatial index"
+              aria-label={t("header.gist")}
               disabled={indexBusy}
               className={cn(
                 "data-checked:bg-sage",
@@ -111,7 +114,7 @@ export function IndexToggleHeader({
           <button
             type="button"
             onClick={onToggleTheme}
-            aria-label={`Switch to ${darkMode ? "light" : "dark"} theme`}
+            aria-label={darkMode ? t("header.switchToLight") : t("header.switchToDark")}
             className="grid size-10 shrink-0 place-items-center rounded-lg border border-border bg-card text-foreground shadow-sm hover:bg-accent"
           >
             {darkMode ? (
@@ -121,12 +124,12 @@ export function IndexToggleHeader({
             )}
           </button>
 
-          <div className="hidden max-w-[130px] border-l border-border pl-3 sm:block">
+          <div className="hidden max-w-[150px] border-s border-border ps-3 sm:block">
             <p className="text-[9px] tracking-wide text-muted-foreground uppercase">
-              Benchmark
+              {t("header.benchmark")}
             </p>
             <p className="mt-0.5 truncate text-xs font-medium text-foreground">
-              {QUERY_DEFS[activeQuery].short} · {QUERY_DEFS[activeQuery].tag}
+              {t(`${activeQuery}.short`)} · {t(`${activeQuery}.tag`)}
             </p>
           </div>
         </div>

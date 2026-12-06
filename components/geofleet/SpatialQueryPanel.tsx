@@ -13,6 +13,7 @@ import {
 
 import { QueryResultView } from "@/components/geofleet/QueryResultView"
 import { MapLayerControls } from "@/components/geofleet/MapLayerControls"
+import { LivePanel } from "@/components/geofleet/LivePanel"
 import type { LayerState } from "@/components/geofleet/MapCanvas"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -51,6 +52,7 @@ import {
   type QueryKind,
   type QueryResult,
 } from "@/lib/spatialQueries"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 interface Q2Target {
@@ -86,11 +88,11 @@ interface SpatialQueryPanelProps {
 }
 
 const RUN_LABELS: Record<QueryKind, string> = {
-  q1: "Run nearest-driver search",
-  q2: "Lookup containing zone",
-  q3: "Run radius query",
-  q4: "Scan route conflicts",
-  q5: "Compute district stats",
+  q1: "q1.run",
+  q2: "q2.run",
+  q3: "q3.run",
+  q4: "q4.run",
+  q5: "q5.run",
 }
 
 const RUN_ICONS = {
@@ -140,11 +142,12 @@ function QueryControls({
   | "q3Radius"
   | "onQ3RadiusChange"
 >) {
+  const { t } = useI18n()
   if (activeQuery === "q1") {
     return (
       <FieldGroup className="gap-3">
         <Field>
-          <FieldLabel htmlFor="q1-warehouse">Origin warehouse</FieldLabel>
+          <FieldLabel htmlFor="q1-warehouse">{t("q1.warehouse")}</FieldLabel>
           <Select
             value={String(q1WarehouseId)}
             onValueChange={(value) => {
@@ -172,7 +175,7 @@ function QueryControls({
             </SelectContent>
           </Select>
           <FieldDescription className="text-[10px]">
-            Available couriers only · ordered by the KNN {"<->"} operator
+            {t("q1.hint")}
           </FieldDescription>
         </Field>
       </FieldGroup>
@@ -183,7 +186,7 @@ function QueryControls({
     return (
       <FieldGroup className="gap-3">
         <Field>
-          <FieldLabel htmlFor="q2-customer">Customer address</FieldLabel>
+          <FieldLabel htmlFor="q2-customer">{t("q2.customerAddress")}</FieldLabel>
           <Select
             value={q2CustomerId === null ? "" : String(q2CustomerId)}
             onValueChange={(value) => {
@@ -193,10 +196,10 @@ function QueryControls({
             }}
           >
             <SelectTrigger id="q2-customer" className="w-full">
-              <SelectValue placeholder="Select a customer">
+              <SelectValue placeholder={t("q2.selectCustomer")}>
                 {(value) =>
                   customers.find((customer) => String(customer.id) === value)
-                    ?.fullName ?? "Select a customer"
+                    ?.fullName ?? t("q2.selectCustomer")
                 }
               </SelectValue>
             </SelectTrigger>
@@ -223,7 +226,7 @@ function QueryControls({
           </div>
         </div>
         <FieldDescription className="text-[10px]">
-          Or click any point on the map to probe its district.
+          {t("q2.mapHint")}
         </FieldDescription>
       </FieldGroup>
     )
@@ -233,7 +236,7 @@ function QueryControls({
     return (
       <FieldGroup className="gap-3">
         <Field>
-          <FieldLabel htmlFor="q3-warehouse">Warehouse</FieldLabel>
+          <FieldLabel htmlFor="q3-warehouse">{t("q3.warehouse")}</FieldLabel>
           <Select
             value={String(q3WarehouseId)}
             onValueChange={(value) => {
@@ -246,7 +249,7 @@ function QueryControls({
               <SelectValue>
                 {(value) =>
                   warehouses.find((warehouse) => String(warehouse.id) === value)
-                    ?.name ?? "Select a warehouse"
+                    ?.name ?? t("q1.selectWarehouse")
                 }
               </SelectValue>
             </SelectTrigger>
@@ -263,7 +266,7 @@ function QueryControls({
         </Field>
         <Field>
           <div className="flex items-center justify-between">
-            <FieldLabel>Search radius</FieldLabel>
+            <FieldLabel>{t("q3.radius")}</FieldLabel>
             <span className="rounded-md bg-sage/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-sage">
               {q3Radius.toFixed(1)} km
             </span>
@@ -295,7 +298,7 @@ function QueryControls({
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-md border border-border/70 bg-muted/30 p-2.5">
           <p className="text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
-            Active restrictions
+            {t("q4.activeRestrictions")}
           </p>
           <p className="mt-1 font-mono text-lg leading-none font-semibold text-terracotta">
             {restrictedAreas.filter((area) => area.isActive).length}
@@ -303,7 +306,7 @@ function QueryControls({
         </div>
         <div className="rounded-md border border-border/70 bg-muted/30 p-2.5">
           <p className="text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
-            Routes scanned
+            {t("q4.routesScanned")}
           </p>
           <p className="mt-1 font-mono text-lg leading-none font-semibold text-foreground">
             {orders.length}
@@ -317,15 +320,15 @@ function QueryControls({
     <div className="grid grid-cols-2 gap-2">
       <div className="rounded-md border border-border/70 bg-muted/30 p-2.5">
         <p className="text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
-          Reporting window
+          {t("q5.reportingWindow")}
         </p>
         <p className="mt-1 text-sm leading-none font-semibold text-foreground">
-          This week
+          {t("q5.thisWeek")}
         </p>
       </div>
       <div className="rounded-md border border-border/70 bg-muted/30 p-2.5">
         <p className="text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
-          Orders sampled
+          {t("q5.ordersSampled")}
         </p>
         <p className="mt-1 font-mono text-lg leading-none font-semibold text-foreground">
           {orders.length}
@@ -341,8 +344,6 @@ function QueryCard({
   running,
   latency,
   result,
-  orders,
-  restrictedAreas,
   controls,
   onRun,
 }: {
@@ -351,11 +352,10 @@ function QueryCard({
   running: boolean
   latency: number
   result?: QueryResult
-  orders: Order[]
-  restrictedAreas: RestrictedArea[]
   controls: React.ReactNode
   onRun: () => void
 }) {
+  const { t } = useI18n()
   const Icon = RUN_ICONS[definition.id]
   const count = rowCount(result)
 
@@ -368,13 +368,13 @@ function QueryCard({
           </span>
           <div className="min-w-0">
             <h2 className="text-[15px] leading-tight font-semibold text-foreground">
-              {definition.title}
+              {t(`${definition.id}.title`)}
             </h2>
             <Badge
               variant="outline"
               className="mt-1 h-4 border-sage/30 bg-sage/5 px-1.5 font-mono text-[10px] text-sage"
             >
-              {definition.tag}
+              {t(`${definition.id}.tag`)}
             </Badge>
           </div>
         </div>
@@ -392,7 +392,7 @@ function QueryCard({
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {definition.description}
+        {t(`${definition.id}.description`)}
       </p>
 
       <div className="rounded-lg border border-border/80 bg-card p-3.5 shadow-xs">
@@ -407,29 +407,29 @@ function QueryCard({
           ) : (
             <Icon data-icon="inline-start" />
           )}
-          {running ? "Executing spatial query" : RUN_LABELS[definition.id]}
+          {running ? "..." : t(RUN_LABELS[definition.id])}
         </Button>
       </div>
 
       <div>
         <div className="mb-2 flex items-center justify-between">
           <p className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
-            Result set
+            {t("panel.resultSet")}
           </p>
           <span className="font-mono text-[10px] text-muted-foreground">
-            {result ? `${count} rows` : "not executed"}
+            {result ? `${count} ${t("panel.rows")}` : t("panel.notExecuted")}
           </span>
         </div>
         <QueryResultView result={result} />
       </div>
 
       <Collapsible>
-        <CollapsibleTrigger className="gf-sql-trigger flex w-full items-center justify-between rounded-lg border border-border/80 bg-card px-3 py-2.5 text-left transition-colors hover:bg-muted/50">
+        <CollapsibleTrigger className="gf-sql-trigger flex w-full items-center justify-between rounded-lg border border-border/80 bg-card px-3 py-2.5 text-start transition-colors hover:bg-muted/50">
           <span className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
-            PostGIS statement
+            {t("panel.postgisStatement")}
           </span>
           <span className="flex items-center gap-1 font-mono text-[10px] text-sage">
-            View SQL
+            {t("panel.viewSql")}
             <ChevronDown className="size-3.5 transition-transform duration-200" />
           </span>
         </CollapsibleTrigger>
@@ -443,10 +443,10 @@ function QueryCard({
       <div className="flex items-center gap-1.5 rounded-md bg-muted/40 px-2.5 py-2 text-[10px] text-muted-foreground">
         <WarehouseIcon className="size-3.5 shrink-0" />
         {result
-          ? `${result.metrics.planNodeType} · ${result.metrics.rowsScanned.toLocaleString()} rows scanned`
+          ? `${result.metrics.planNodeType} · ${result.metrics.rowsScanned.toLocaleString()} ${t("panel.rowsScanned")}`
           : gistOn
-            ? "GiST indexes are active."
-            : "GiST indexes are inactive."}
+            ? t("panel.gistActive")
+            : t("panel.gistInactive")}
       </div>
     </div>
   )
@@ -478,6 +478,7 @@ export function SpatialQueryPanel({
   onQ3RadiusChange,
   onRun,
 }: SpatialQueryPanelProps) {
+  const { t } = useI18n()
   return (
     <Tabs
       value={activeQuery}
@@ -488,21 +489,22 @@ export function SpatialQueryPanel({
         <div className="mb-2.5 flex items-end justify-between gap-2">
           <div>
             <p className="text-[10px] font-semibold tracking-[0.16em] text-terracotta uppercase">
-              Spatial workbench
+              {t("panel.workbench")}
             </p>
             <h2 className="mt-0.5 text-base font-semibold text-foreground">
-              Five operational queries
+              {t("panel.fiveQueries")}
             </h2>
           </div>
-          <p className="text-right text-[10px] leading-tight text-muted-foreground">
-            {gistOn ? "Index-assisted" : "Sequential scan"}
+          <p className="text-end text-[10px] leading-tight text-muted-foreground">
+            {gistOn ? t("panel.indexAssisted") : t("panel.seqScan")}
             <br />
             <span className="font-mono">
-              {telemetryRows.toLocaleString()} rows
+              {telemetryRows.toLocaleString()} {t("panel.rows")}
             </span>
           </p>
         </div>
         <MapLayerControls layers={layers} onToggleLayer={onToggleLayer} />
+        <LivePanel />
         <TabsList className="mt-2 grid !h-[58px] w-full grid-cols-5 gap-1 overflow-hidden bg-muted p-1">
           {QUERY_ORDER.map((kind) => {
             const TabIcon = RUN_ICONS[kind]
@@ -514,7 +516,7 @@ export function SpatialQueryPanel({
               >
                 <TabIcon className="size-4" />
                 <span className="text-[10px] leading-none font-medium">
-                  {QUERY_DEFS[kind].tab}
+                  {t(`${kind}.tab`)}
                 </span>
               </TabsTrigger>
             )
@@ -543,8 +545,6 @@ export function SpatialQueryPanel({
             latencies[activeQuery]
           }
           result={results[activeQuery]}
-          orders={orders}
-          restrictedAreas={restrictedAreas}
           controls={
             <QueryControls
               customers={customers}
