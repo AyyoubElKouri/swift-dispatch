@@ -1,6 +1,6 @@
-from pyspark.sql import functions as F, types as T
+from pyspark.sql import Window, functions as F, types as T
 import os
-from common import kafka_bootstrap, checkpoint, jdbc_url, jdbc_props
+from common import kafka_bootstrap, checkpoint, jdbc_url, jdbc_props, starting_offsets
 
 
 
@@ -34,7 +34,7 @@ def start(spark):
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", kafka_bootstrap())
         .option("subscribe", "driver.positions")
-        .option("startingOffsets", "earliest")
+        .option("startingOffsets", starting_offsets())
         .option("maxOffsetsPerTrigger", 5000)
         .load()
     )
@@ -48,13 +48,28 @@ def start(spark):
         .withWatermark("recorded_at", "10 minutes")
     )
 
-    latest = parsed.dropDuplicates(["driver_id"])
+    # Every tick carries a new position. The JDBC upsert keeps only the row with
+    # the newest recorded_at, so writing all events is safe and keeps drivers moving.
+    latest = parsed
 
     def upsert_latest(batch_df, batch_id):
         if batch_df.rdd.isEmpty():
             return
         spark = batch_df.sparkSession
-        rows = batch_df.select(
+        # Collapse the micro-batch to one (latest) row per driver before JDBC.
+        # This keeps all drivers moving without writing every single tick.
+        latest_rows = (
+            batch_df.withColumn(
+                "rn",
+                F.row_number().over(
+                    Window.partitionBy("driver_id").orderBy(
+                        F.col("recorded_at").desc()
+                    )
+                ),
+            )
+            .filter(F.col("rn") == 1)
+        )
+        rows = latest_rows.select(
             "event_id", "driver_id", "lat", "lon", "speed_kmh", "heading", "status", "recorded_at",
             F.expr("ST_AsEWKT(geom)").alias("ewkt")
         ).collect()
@@ -82,7 +97,7 @@ def start(spark):
     q1 = (
         latest.writeStream.foreachBatch(upsert_latest)
         .option("checkpointLocation", checkpoint("positions-latest"))
-        .outputMode("update")
+        .outputMode("append")
         .start()
     )
 

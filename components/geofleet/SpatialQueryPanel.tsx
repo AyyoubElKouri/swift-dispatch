@@ -14,6 +14,7 @@ import {
 import { QueryResultView } from "@/components/geofleet/QueryResultView"
 import { MapLayerControls } from "@/components/geofleet/MapLayerControls"
 import { LivePanel } from "@/components/geofleet/LivePanel"
+import { NewOrderPanel } from "@/components/geofleet/NewOrderPanel"
 import type { LayerState } from "@/components/geofleet/MapCanvas"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,8 +42,12 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type {
   Coord,
+  CreatedOrder,
   Customer,
+  LiveAssignment,
+  LiveSnapshot,
   Order,
+  OrderQuote,
   RestrictedArea,
   Warehouse,
 } from "@/lib/geofleet-types"
@@ -85,6 +90,31 @@ interface SpatialQueryPanelProps {
   q3Radius: number
   onQ3RadiusChange: (radius: number) => void
   onRun: (query: QueryKind) => void
+  liveSnapshot: LiveSnapshot | null
+  streamError: string | null
+  focusedOrderId: number | null
+  focusedAssignments: LiveAssignment[]
+  onFocusAssignment: (
+    orderId: number,
+    assignments: LiveAssignment[]
+  ) => void
+  onClearFocus: () => void
+  orderWarehouseId: number
+  onOrderWarehouseChange: (id: number) => void
+  orderCustomerId: number | null
+  onOrderCustomerChange: (id: number) => void
+  orderDropoff: Coord | null
+  orderPickMode: boolean
+  onOrderPickMode: () => void
+  orderQuote: OrderQuote | null
+  orderQuoteLoading: boolean
+  orderQuoteError: string | null
+  orderCreating: boolean
+  createdOrder: CreatedOrder | null
+  createdAssignments: LiveAssignment[]
+  orderCreateError: string | null
+  onCreateOrder: () => void
+  onResetOrder: () => void
 }
 
 const RUN_LABELS: Record<QueryKind, string> = {
@@ -477,6 +507,28 @@ export function SpatialQueryPanel({
   q3Radius,
   onQ3RadiusChange,
   onRun,
+  liveSnapshot,
+  streamError,
+  focusedOrderId,
+  focusedAssignments,
+  onFocusAssignment,
+  onClearFocus,
+  orderWarehouseId,
+  onOrderWarehouseChange,
+  orderCustomerId,
+  onOrderCustomerChange,
+  orderDropoff,
+  orderPickMode,
+  onOrderPickMode,
+  orderQuote,
+  orderQuoteLoading,
+  orderQuoteError,
+  orderCreating,
+  createdOrder,
+  createdAssignments,
+  orderCreateError,
+  onCreateOrder,
+  onResetOrder,
 }: SpatialQueryPanelProps) {
   const { t } = useI18n()
   return (
@@ -503,8 +555,6 @@ export function SpatialQueryPanel({
             </span>
           </p>
         </div>
-        <MapLayerControls layers={layers} onToggleLayer={onToggleLayer} />
-        <LivePanel />
         <TabsList className="mt-2 grid !h-[58px] w-full grid-cols-5 gap-1 overflow-hidden bg-muted p-1">
           {QUERY_ORDER.map((kind) => {
             const TabIcon = RUN_ICONS[kind]
@@ -528,6 +578,37 @@ export function SpatialQueryPanel({
         value={activeQuery}
         className="min-h-0 flex-1 overflow-y-auto p-4 pb-10"
       >
+        <NewOrderPanel
+          warehouses={warehouses}
+          customers={customers}
+          warehouseId={orderWarehouseId}
+          onWarehouseChange={onOrderWarehouseChange}
+          customerId={orderCustomerId}
+          onCustomerChange={onOrderCustomerChange}
+          dropoff={orderDropoff}
+          pickMode={orderPickMode}
+          onEnablePickMode={onOrderPickMode}
+          quote={orderQuote}
+          quoteLoading={orderQuoteLoading}
+          quoteError={orderQuoteError}
+          creating={orderCreating}
+          createdOrder={createdOrder}
+          createdAssignments={createdAssignments}
+          createError={orderCreateError}
+          onSubmit={onCreateOrder}
+          onReset={onResetOrder}
+        />
+        <LivePanel
+          snapshot={liveSnapshot}
+          streamError={streamError}
+          focusedOrderId={focusedOrderId}
+          focusedAssignments={focusedAssignments}
+          onFocusAssignment={onFocusAssignment}
+          onClearFocus={onClearFocus}
+        />
+        <div className="mt-2 mb-3">
+          <MapLayerControls layers={layers} onToggleLayer={onToggleLayer} />
+        </div>
         {error ? (
           <p
             role="alert"
