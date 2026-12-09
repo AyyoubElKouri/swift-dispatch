@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { MapPinned } from "lucide-react"
 
@@ -8,14 +8,26 @@ import { IndexToggleHeader } from "@/components/geofleet/IndexToggleHeader"
 import { SpatialQueryPanel } from "@/components/geofleet/SpatialQueryPanel"
 import type { LayerState } from "@/components/geofleet/MapCanvas"
 import {
+  ApiError,
+  createOrder,
   getIndexStatus,
+  getLiveAssignments,
+  getOrderQuote,
   loadSpatialEntities,
   openLiveStream,
   runQuery,
   toggleSpatialIndexes,
 } from "@/lib/api-client"
 import type { SpatialEntities } from "@/lib/api-client"
-import type { Coord } from "@/lib/geofleet-types"
+import type {
+  Coord,
+  CreatedOrder,
+  DispatchFocus,
+  LiveAssignment,
+  LiveSnapshot,
+  OrderDraft,
+  OrderQuote,
+} from "@/lib/geofleet-types"
 import { I18nProvider, useI18n } from "@/lib/i18n"
 import {
   QUERY_ORDER,
@@ -39,10 +51,19 @@ const INITIAL_LAYERS: LayerState = {
   zones: true,
   restricted: true,
   warehouses: true,
-  customers: false,
+  customers: true,
+  orders: true,
   drivers: true,
   routes: false,
-  telemetry: false,
+  telemetry: true,
+}
+
+function orderErrorKey(error: unknown, fallback: string) {
+  if (error instanceof ApiError) {
+    if (error.code === "OUTSIDE_CORRIDOR") return "order.errorOutsideCorridor"
+    if (error.code === "DISTANCE_TOO_FAR") return "order.errorDistance"
+  }
+  return fallback
 }
 
 type QueryOverride = {
@@ -74,8 +95,37 @@ function DispatchWorkspaceContent() {
   const [q3WarehouseId, setQ3WarehouseId] = useState(930001)
   const [q3Radius, setQ3Radius] = useState(2.5)
   const [layers, setLayers] = useState<LayerState>(INITIAL_LAYERS)
-  const [liveDrivers, setLiveDrivers] = useState<Array<{driverId:number;lat:number;lon:number;status:string;speedKmh:number}>>([])
+  const [demoMode, setDemoMode] = useState(true)
+  const [liveDrivers, setLiveDrivers] = useState<
+    Array<{
+      driverId: number
+      lat: number
+      lon: number
+      status: string
+      speedKmh: number
+    }>
+  >([])
+  const [liveSnapshot, setLiveSnapshot] = useState<LiveSnapshot | null>(null)
+  const [streamError, setStreamError] = useState<string | null>(null)
+  const [focusedDispatch, setFocusedDispatch] = useState<{
+    orderId: number
+    assignments: LiveAssignment[]
+  } | null>(null)
+  const [orderWarehouseId, setOrderWarehouseId] = useState(930001)
+  const [orderDropoff, setOrderDropoff] = useState<Coord | null>(null)
+  const [orderCustomerId, setOrderCustomerId] = useState<number | null>(null)
+  const [orderPickMode, setOrderPickMode] = useState(false)
+  const [orderQuote, setOrderQuote] = useState<OrderQuote | null>(null)
+  const [orderQuoteLoading, setOrderQuoteLoading] = useState(false)
+  const [orderQuoteError, setOrderQuoteError] = useState<string | null>(null)
+  const [orderCreating, setOrderCreating] = useState(false)
+  const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null)
+  const [createdAssignments, setCreatedAssignments] = useState<
+    LiveAssignment[]
+  >([])
+  const [orderCreateError, setOrderCreateError] = useState<string | null>(null)
   const runningRef = useRef(false)
+  const autoFocusOrderRef = useRef<number | null>(null)
 
   const executeQuery = useCallback(
     async (kind: QueryKind, override: QueryOverride = {}) => {
@@ -136,6 +186,7 @@ function DispatchWorkspaceContent() {
         const customer = mapData.customers[0]
         setQ1WarehouseId(warehouseId)
         setQ3WarehouseId(warehouseId)
+        setOrderWarehouseId(warehouseId)
         if (customer) {
           setQ2CustomerId(customer.id)
           setQ2Target({
@@ -147,9 +198,7 @@ function DispatchWorkspaceContent() {
       } catch (error) {
         if (!cancelled)
           setMapError(
-            error instanceof Error
-              ? error.message
-              : t("workspace.dbError")
+            error instanceof Error ? error.message : t("workspace.dbError")
           )
       }
     }
@@ -169,9 +218,7 @@ function DispatchWorkspaceContent() {
         await executeQuery(activeQuery)
       } catch (error) {
         setQueryError(
-          error instanceof Error
-            ? error.message
-            : t("workspace.indexError")
+          error instanceof Error ? error.message : t("workspace.indexError")
         )
         try {
           setGistOn((await getIndexStatus()).enabled)
@@ -205,26 +252,271 @@ function DispatchWorkspaceContent() {
     [entities, executeQuery]
   )
 
+  const quoteRequestRef = useRef(0)
+  const orderSubmittingRef = useRef(false)
+  const requestQuote = useCallback(
+    (warehouseId: number, point: Coord | null) => {
+      const requestId = ++quoteRequestRef.current
+      if (!point) {
+        setOrderQuote(null)
+        setOrderQuoteLoading(false)
+        setOrderQuoteError(null)
+        return
+      }
+      setOrderQuoteLoading(true)
+      setOrderQuoteError(null)
+      void getOrderQuote({
+        warehouseId,
+        dropoffLat: point[0],
+        dropoffLon: point[1],
+      })
+        .then((quote) => {
+          if (quoteRequestRef.current === requestId) setOrderQuote(quote)
+        })
+        .catch((error) => {
+          if (quoteRequestRef.current === requestId) {
+            setOrderQuote(null)
+            setOrderQuoteError(t(orderErrorKey(error, "order.quoteError")))
+          }
+        })
+        .finally(() => {
+          if (quoteRequestRef.current === requestId) {
+            setOrderQuoteLoading(false)
+          }
+        })
+    },
+    [t]
+  )
+
+  const clearCreated = useCallback(() => {
+    setCreatedOrder(null)
+    setCreatedAssignments([])
+    autoFocusOrderRef.current = null
+  }, [])
+
   const handleMapClick = useCallback(
     (point: Coord) => {
+      if (orderPickMode) {
+        setOrderDropoff(point)
+        setOrderCustomerId(null)
+        setOrderPickMode(false)
+        setOrderCreateError(null)
+        clearCreated()
+        requestQuote(orderWarehouseId, point)
+        return
+      }
       setQ2CustomerId(null)
       setQ2Target({ point, label: t("q2.pinned") })
       setActiveQuery("q2")
       void executeQuery("q2", { point })
     },
-    [executeQuery, t]
+    [
+      clearCreated,
+      executeQuery,
+      orderPickMode,
+      orderWarehouseId,
+      requestQuote,
+      t,
+    ]
   )
 
+  const handleOrderWarehouseChange = useCallback(
+    (id: number) => {
+      setOrderWarehouseId(id)
+      setOrderCreateError(null)
+      clearCreated()
+      requestQuote(id, orderDropoff)
+    },
+    [clearCreated, orderDropoff, requestQuote]
+  )
+
+  const handleOrderCustomerChange = useCallback(
+    (id: number) => {
+      const customer = entities?.customers.find((item) => item.id === id)
+      if (!customer) return
+      setOrderCustomerId(id)
+      setOrderDropoff(customer.addressPoint)
+      setOrderPickMode(false)
+      setOrderCreateError(null)
+      clearCreated()
+      requestQuote(orderWarehouseId, customer.addressPoint)
+    },
+    [clearCreated, entities, orderWarehouseId, requestQuote]
+  )
+
+  const handleOrderPickMode = useCallback(() => {
+    setOrderPickMode(true)
+    setOrderCustomerId(null)
+    setOrderCreateError(null)
+    clearCreated()
+  }, [clearCreated])
+
+  const handleCreateOrder = useCallback(async () => {
+    if (orderSubmittingRef.current) return
+    if (!orderDropoff) {
+      setOrderCreateError(t("order.needDropoff"))
+      return
+    }
+    orderSubmittingRef.current = true
+    setOrderCreating(true)
+    setOrderCreateError(null)
+    setCreatedAssignments([])
+    try {
+      const result = await createOrder({
+        warehouseId: orderWarehouseId,
+        dropoffLat: orderDropoff[0],
+        dropoffLon: orderDropoff[1],
+        customerId: orderCustomerId,
+      })
+      setCreatedOrder(result.order)
+      setOrderDropoff(null)
+      setOrderCustomerId(null)
+      setOrderPickMode(false)
+      setOrderQuote(null)
+      setOrderQuoteError(null)
+    } catch (error) {
+      setOrderCreateError(t(orderErrorKey(error, "order.createError")))
+    } finally {
+      orderSubmittingRef.current = false
+      setOrderCreating(false)
+    }
+  }, [orderCustomerId, orderDropoff, orderWarehouseId, t])
+
+  const handleResetOrder = useCallback(() => {
+    clearCreated()
+    setOrderDropoff(null)
+    setOrderCustomerId(null)
+    setOrderPickMode(false)
+    setOrderQuote(null)
+    setOrderQuoteError(null)
+    setOrderCreateError(null)
+    requestQuote(orderWarehouseId, null)
+  }, [clearCreated, orderWarehouseId, requestQuote])
+
   useEffect(() => {
-    const close = openLiveStream((snap) => {
-      setLiveDrivers(snap.drivers.map((d) => ({ driverId: d.driverId, lat: d.lat, lon: d.lon, status: d.status, speedKmh: d.speedKmh })))
-    })
+    if (!createdOrder) return
+    let cancelled = false
+    let timer: ReturnType<typeof setInterval> | null = null
+
+    const check = async () => {
+      try {
+        const assignments = await getLiveAssignments(3, createdOrder.id)
+        if (cancelled || !assignments.length) return
+        setCreatedAssignments(assignments)
+        if (autoFocusOrderRef.current !== createdOrder.id) {
+          autoFocusOrderRef.current = createdOrder.id
+          setFocusedDispatch({
+            orderId: createdOrder.id,
+            assignments,
+          })
+          setLayers((previous) => ({ ...previous, drivers: true }))
+          setOrderPickMode(false)
+        }
+        if (timer) {
+          clearInterval(timer)
+          timer = null
+        }
+      } catch {
+        // The order is already created; keep polling until Sedona catches up.
+      }
+    }
+
+    void check()
+    timer = setInterval(() => void check(), 1500)
+    return () => {
+      cancelled = true
+      if (timer) clearInterval(timer)
+    }
+  }, [createdOrder])
+
+  useEffect(() => {
+    const close = openLiveStream(
+      (snap) => {
+        setLiveSnapshot(snap)
+        setStreamError(null)
+        setLiveDrivers(
+          snap.drivers.map((d) => ({
+            driverId: d.driverId,
+            lat: d.lat,
+            lon: d.lon,
+            status: d.status,
+            speedKmh: d.speedKmh,
+          }))
+        )
+      },
+      () => setStreamError(t("live.error"))
+    )
     return close
-  }, [])
+  }, [t])
 
   const handleToggleLayer = useCallback((key: keyof LayerState) => {
     setLayers((previous) => ({ ...previous, [key]: !previous[key] }))
   }, [])
+
+  const handleFocusAssignment = useCallback(
+    (orderId: number, assignments: LiveAssignment[]) => {
+      setFocusedDispatch({ orderId, assignments })
+      setLayers((previous) => ({ ...previous, drivers: true }))
+    },
+    []
+  )
+
+  const handleClearDispatchFocus = useCallback(
+    () => setFocusedDispatch(null),
+    []
+  )
+
+  const dispatchFocus = useMemo<DispatchFocus | null>(() => {
+    if (!focusedDispatch) return null
+    const first = focusedDispatch.assignments[0]
+    const order = entities?.orders.find(
+      (item) => item.id === focusedDispatch.orderId
+    )
+    const customer = order
+      ? entities?.customers.find((item) => item.id === order.customerId)
+      : undefined
+    const warehouse = order
+      ? entities?.warehouses.find((item) => item.id === order.warehouseId)
+      : undefined
+
+    let pickup: Coord | null =
+      first && first.pickupLat !== null && first.pickupLon !== null
+        ? [first.pickupLat, first.pickupLon]
+        : null
+    if (!pickup) pickup = warehouse?.location ?? null
+
+    let dropoff: Coord | null =
+      first && first.dropoffLat !== null && first.dropoffLon !== null
+        ? [first.dropoffLat, first.dropoffLon]
+        : null
+    if (!dropoff) dropoff = customer?.addressPoint ?? null
+
+    if (!pickup) return null
+    return {
+      orderId: focusedDispatch.orderId,
+      pickup,
+      dropoff,
+      warehouseName: first?.warehouseName ?? warehouse?.name ?? null,
+      customerName: first?.customerName ?? customer?.fullName ?? null,
+      assignments: focusedDispatch.assignments.map((assignment) => ({
+        driverId: assignment.driverId,
+        rank: assignment.rank,
+        distanceM: assignment.distanceM,
+      })),
+    }
+  }, [entities, focusedDispatch])
+
+  const orderDraft = useMemo<OrderDraft | null>(() => {
+    const warehouse = entities?.warehouses.find(
+      (item) => item.id === orderWarehouseId
+    )
+    if (!warehouse || !orderDropoff) return null
+    return {
+      warehouseId: orderWarehouseId,
+      pickup: warehouse.location,
+      dropoff: orderDropoff,
+    }
+  }, [entities, orderDropoff, orderWarehouseId])
 
   const latencies = QUERY_ORDER.reduce(
     (values, kind) => {
@@ -236,7 +528,7 @@ function DispatchWorkspaceContent() {
 
   return (
     <div
-      className={`flex min-h-svh flex-col bg-background text-foreground lg:h-svh lg:overflow-hidden${darkMode ? " dark" : ""}`}
+      className={`flex min-h-svh flex-col bg-background text-foreground lg:h-svh lg:overflow-hidden${darkMode ? "dark" : ""}`}
     >
       <IndexToggleHeader
         darkMode={darkMode}
@@ -263,6 +555,8 @@ function DispatchWorkspaceContent() {
               error={queryError}
               layers={layers}
               onToggleLayer={handleToggleLayer}
+              demoMode={demoMode}
+              onToggleDemo={() => setDemoMode((value) => !value)}
               gistOn={gistOn}
               activeQuery={activeQuery}
               onChangeQuery={handleChangeQuery}
@@ -279,6 +573,28 @@ function DispatchWorkspaceContent() {
               q3Radius={q3Radius}
               onQ3RadiusChange={setQ3Radius}
               onRun={(kind) => void executeQuery(kind)}
+              liveSnapshot={liveSnapshot}
+              streamError={streamError}
+              focusedOrderId={focusedDispatch?.orderId ?? null}
+              focusedAssignments={focusedDispatch?.assignments ?? []}
+              onFocusAssignment={handleFocusAssignment}
+              onClearFocus={handleClearDispatchFocus}
+              orderWarehouseId={orderWarehouseId}
+              onOrderWarehouseChange={handleOrderWarehouseChange}
+              orderCustomerId={orderCustomerId}
+              onOrderCustomerChange={handleOrderCustomerChange}
+              orderDropoff={orderDropoff}
+              orderPickMode={orderPickMode}
+              onOrderPickMode={handleOrderPickMode}
+              orderQuote={orderQuote}
+              orderQuoteLoading={orderQuoteLoading}
+              orderQuoteError={orderQuoteError}
+              orderCreating={orderCreating}
+              createdOrder={createdOrder}
+              createdAssignments={createdAssignments}
+              orderCreateError={orderCreateError}
+              onCreateOrder={() => void handleCreateOrder()}
+              onResetOrder={handleResetOrder}
             />
           ) : (
             <div className="grid h-full min-h-[300px] place-items-center p-6 text-center text-sm text-muted-foreground">
@@ -301,11 +617,18 @@ function DispatchWorkspaceContent() {
                 result={results[activeQuery] ?? null}
                 layers={layers}
                 liveDrivers={liveDrivers}
+                dispatchFocus={dispatchFocus}
+                onClearDispatchFocus={handleClearDispatchFocus}
+                orderDraft={orderDraft}
+                pickMode={orderPickMode}
+                demoMode={demoMode}
                 onMapClick={handleMapClick}
               />
             ) : (
               <div className="grid h-full min-h-[440px] place-items-center text-sm text-muted-foreground">
-                {mapError ? t("workspace.mapUnavailable") : t("workspace.loadingMap")}
+                {mapError
+                  ? t("workspace.mapUnavailable")
+                  : t("workspace.loadingMap")}
               </div>
             )}
           </div>

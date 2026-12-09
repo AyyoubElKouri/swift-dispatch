@@ -42,6 +42,12 @@ def kafka_bootstrap() -> str:
     return env("KAFKA_BROKERS", "kafka:9092")
 
 
+def starting_offsets() -> str:
+    # "latest" is the sane default for a live demo: only process new events.
+    # Use "earliest" to replay the full 7-day retention window.
+    return env("KAFKA_STARTING_OFFSETS", "latest")
+
+
 def checkpoint(path: str) -> str:
     base = env("CHECKPOINT_DIR", "/tmp/sedona-checkpoints")
     return os.path.join(base, path)

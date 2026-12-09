@@ -125,15 +125,19 @@ model Driver {
 }
 
 model Order {
-  id            Int                                        @id @default(autoincrement())
-  warehouseId   Int                                        @map("warehouse_id")
-  customerId    Int                                        @map("customer_id")
-  driverId      Int?                                       @map("driver_id")
-  status        OrderStatus                                @default(PENDING)
-  deliveryFee   Decimal                                    @map("delivery_fee") @db.Decimal(12, 2)
-  deliveryRoute Unsupported("geometry(LineString, 4326)")? @map("delivery_route")
-  createdAt     DateTime                                   @default(now()) @map("created_at") @db.Timestamptz(6)
-  deliveredAt   DateTime?                                  @map("delivered_at") @db.Timestamptz(6)
+  id              Int                                        @id @default(autoincrement())
+  warehouseId     Int                                        @map("warehouse_id")
+  customerId      Int                                        @map("customer_id")
+  driverId        Int?                                       @map("driver_id")
+  status          OrderStatus                                @default(PENDING)
+  deliveryFee     Decimal                                    @map("delivery_fee") @db.Decimal(12, 2)
+  deliveryRoute   Unsupported("geometry(LineString, 4326)")? @map("delivery_route")
+  dropoffPoint    Unsupported("geometry(Point, 4326)")?      @map("dropoff_point")
+  distanceKm      Float?                                     @map("distance_km")
+  surgeMultiplier Float                                      @default(1.0) @map("surge_multiplier")
+  totalPrice      Decimal?                                   @map("total_price") @db.Decimal(12, 2)
+  createdAt       DateTime                                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  deliveredAt     DateTime?                                  @map("delivered_at") @db.Timestamptz(6)
 
   warehouse Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   customer  Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
@@ -145,6 +149,7 @@ model Order {
   @@index([driverId])
   @@index([status])
   @@index([deliveryRoute], type: Gist, map: "orders_delivery_route_gist_idx")
+  @@index([dropoffPoint], type: Gist, map: "orders_dropoff_point_gist_idx")
   @@map("orders")
 }
 

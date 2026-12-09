@@ -26,6 +26,119 @@ The local PostGIS service listens on port `5435`. `DATABASE_URL` is read from `.
 
 `npm run db:seed` inserts the Casablanca–Mohammedia corridor, five delivery zones, four restricted areas and warehouses, 15,000 customers, 1,000 drivers, 2,500 orders, and 150,000 GPS logs. The script uses stable IDs and upserts its own records, so rerunning it refreshes the same sample data without truncating unrelated rows.
 
+## Démo streaming
+
+### Architecture
+
+```
+producer (services/producer) ──▶ Kafka ──▶ Sedona ──▶ PostGIS ──▶ SSE ──▶ Dashboard
+        │                          │          │           │          │
+        │                          │          │           │          └─ /api/stream/live (Next.js)
+        │                          │          │           └─ driver_positions_latest, dispatch_assignments, zone_events
+        │                          │          └─ jobs/positions_job.py, jobs/dispatch_job.py
+        │                          └─ topics: driver.positions, order.events, dispatch.assignments, zone.events
+        └─ simulateur de positions + POST /publish-order (appelé par POST /api/orders)
+```
+
+Le producer rejoue les commandes existantes et déplace 1 000 chauffeurs. Sedona consomme
+les événements, calcule les 3 chauffeurs les plus proches de chaque entrepôt et écrit ses
+résultats dans PostGIS. Next.js les relit (`/api/stream/live`, SSE) et le dashboard les
+affiche sur la carte et dans les panneaux « Temps réel » / « Nouvelle commande ».
+La création d'une commande passe par `POST /api/orders` (Next.js) : insertion dans PostGIS,
+puis appel HTTP `POST /publish-order` sur le producer qui publie un événement `CREATED`.
+
+### Lancement
+
+```bash
+cp .env.example .env      # si .env n'existe pas
+npm install               # première fois (postinstall génère le client Prisma)
+npm run stream:up         # PostGIS + Kafka + Kafka UI + producer + Sedona
+npm run dev               # dashboard sur http://localhost:3000
+
+# démarrer le rejeu (AUTO_START=false par défaut)
+curl -X POST http://localhost:8090/start
+```
+
+Base vierge uniquement (volume Docker vide) :
+
+```bash
+npm run db:migrate
+npm run db:generate
+npm run db:seed
+```
+
+### Arrêt
+
+```bash
+curl -X POST http://localhost:8090/stop   # arrête le rejeu, garde la stack
+npm run stream:down                      # docker compose down (conserve les volumes)
+docker compose down -v                   # supprime aussi les données (repart de zéro)
+```
+
+### Ports
+
+| Service | Port |
+|---|---|
+| PostGIS | `5435` |
+| Kafka (depuis l'hôte) | `9095` (`9092` en interne Docker) |
+| Kafka UI | `8080` |
+| Producer (contrôle HTTP) | `8090` |
+| Dashboard Next.js | `3000` |
+
+### Variables `.env` importantes
+
+- `SPEED_FACTOR` : accélération de la simulation. `tickMs = max(500, 3000 / SPEED_FACTOR)`
+  et `SIM_DT_S = tickMs / 1000 × SPEED_FACTOR` (à 5 : un tick de 600 ms simule 3 s).
+- `ORDERS_PER_SEC` : débit de rejeu des commandes existantes (défaut `0.2`, soit ~12 commandes/min).
+- `TARIF_KM` : prix au kilomètre en MAD (défaut `3`).
+- `SURGE_SENSITIVITY` : poids de la demande récente sur le surge (défaut `10`).
+- Également utiles : `DATABASE_URL`, `KAFKA_BROKERS`, `PRODUCER_URL`, `PRODUCER_LOOP`, `PRODUCER_AUTO_START`.
+
+### Formule du prix
+
+```
+distance_km = ST_Distance(entrepôt::geography, arrivée::geography) / 1000
+base        = base_fee de la zone de livraison contenant l'arrivée, sinon 25 MAD
+offre       = chauffeurs AVAILABLE à moins de 3 km de l'arrivée
+demande     = commandes PENDING créées depuis 10 min dans la zone d'arrivée
+surge       = clamp(1 + SURGE_SENSITIVITY × demande / max(1, offre), 1.0, 2.0)   (1.0 si demande = 0)
+total       = (base + distance_km × TARIF_KM) × surge
+```
+
+### Points de vérification
+
+```bash
+# état du producer
+curl -s http://localhost:8090/status
+
+# fraîcheur des positions (< 10 s) et débit des affectations (~33 lignes/min)
+docker compose exec db psql -U postgres -d swift_dispatch -c \
+  "select now()-max(recorded_at) as lag from driver_positions_latest;
+   select count(*) from dispatch_assignments where recorded_at > now() - interval '1 minute';"
+
+# devis puis création d'une commande
+curl -s -X POST http://localhost:3000/api/orders/quote -H 'Content-Type: application/json' \
+  -d '{"warehouseId":930001,"dropoffLat":33.595,"dropoffLon":-7.618}'
+curl -s -X POST http://localhost:3000/api/orders -H 'Content-Type: application/json' \
+  -d '{"warehouseId":930001,"dropoffLat":33.595,"dropoffLon":-7.618}'
+
+# top 3 Sedona pour la commande créée
+curl -s "http://localhost:3000/api/live/assignments?orderId=<id>"
+```
+
+Kafka UI (`http://localhost:8080`) permet de vérifier les topics `driver.positions`,
+`order.events`, `dispatch.assignments` et `zone.events`.
+
+### Limites connues
+
+- Sedona **propose** le top 3 (`dispatch_assignments`) mais n'assigne pas : le rang 1 reste
+  une proposition, `orders.status` et `drivers.status` ne changent pas (pas de BUSY,
+  PICKED_UP ou DELIVERED).
+- Pas de cycle de vie live de la commande (statut figé sur `PENDING`).
+- Les distances sont à vol d'oiseau (`ST_Distance` sur geography), pas des itinéraires routiers.
+- Les checkpoints Sedona vivent dans un volume Docker : à réinitialiser si le format des
+  événements change.
+
 ## API
 
 - `GET /api/map-data` returns GeoJSON geometries and the entities used by the map.

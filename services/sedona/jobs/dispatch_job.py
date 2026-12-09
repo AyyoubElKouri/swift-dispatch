@@ -1,6 +1,6 @@
 import os
 from pyspark.sql import functions as F, types as T, Window
-from common import kafka_bootstrap, checkpoint, jdbc_url, jdbc_props
+from common import kafka_bootstrap, checkpoint, jdbc_url, jdbc_props, starting_offsets
 
 
 
@@ -9,8 +9,11 @@ schema = T.StructType([
     T.StructField("order_id", T.IntegerType()),
     T.StructField("type", T.StringType()),
     T.StructField("customer_id", T.IntegerType()),
+    T.StructField("warehouse_id", T.IntegerType()),
     T.StructField("pickup_lat", T.DoubleType()),
     T.StructField("pickup_lon", T.DoubleType()),
+    T.StructField("dropoff_lat", T.DoubleType()),
+    T.StructField("dropoff_lon", T.DoubleType()),
     T.StructField("ts", T.StringType()),
 ])
 
@@ -20,7 +23,7 @@ def start(spark):
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", kafka_bootstrap())
         .option("subscribe", "order.events")
-        .option("startingOffsets", "earliest")
+        .option("startingOffsets", starting_offsets())
         .option("maxOffsetsPerTrigger", 1000)
         .load()
     )
@@ -67,6 +70,11 @@ def start(spark):
                 F.col("d.driver_id").alias("driver_id"),
                 F.col("distance_m"),
                 F.col("rn").alias("rank"),
+                F.col("o.warehouse_id").alias("warehouse_id"),
+                F.col("o.pickup_lat").alias("pickup_lat"),
+                F.col("o.pickup_lon").alias("pickup_lon"),
+                F.col("o.dropoff_lat").alias("dropoff_lat"),
+                F.col("o.dropoff_lon").alias("dropoff_lon"),
                 F.col("o.recorded_at").alias("ts"),
             )
         )
@@ -98,7 +106,19 @@ def start(spark):
             producer = jvm.org.apache.kafka.clients.producer.KafkaProducer(props)
             import json
             for r in rows:
-                payload = json.dumps({"event_id": str(r.event_id), "order_id": int(r.order_id), "driver_id": int(r.driver_id), "distance_m": float(r.distance_m), "rank": int(r.rank), "ts": str(r.ts)})
+                payload = json.dumps({
+                    "event_id": str(r.event_id),
+                    "order_id": int(r.order_id),
+                    "driver_id": int(r.driver_id),
+                    "distance_m": float(r.distance_m),
+                    "rank": int(r.rank),
+                    "warehouse_id": int(r.warehouse_id),
+                    "pickup_lat": float(r.pickup_lat),
+                    "pickup_lon": float(r.pickup_lon),
+                    "dropoff_lat": float(r.dropoff_lat),
+                    "dropoff_lon": float(r.dropoff_lon),
+                    "ts": str(r.ts),
+                })
                 rec = jvm.org.apache.kafka.clients.producer.ProducerRecord("dispatch.assignments", str(r.order_id), payload)
                 producer.send(rec)
             producer.flush(); producer.close()

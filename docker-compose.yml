@@ -89,7 +89,8 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/swift_dispatch?schema=public
       KAFKA_BROKERS: kafka:9092
       PRODUCER_PORT: 8090
-      SPEED_FACTOR: ${SPEED_FACTOR:-10}
+      SPEED_FACTOR: ${SPEED_FACTOR:-5}
+      ORDERS_PER_SEC: ${ORDERS_PER_SEC:-0.2}
       LOOP: ${PRODUCER_LOOP:-true}
       AUTO_START: ${PRODUCER_AUTO_START:-false}
     ports:
@@ -113,6 +114,7 @@ services:
       DB_USER: postgres
       DB_PASSWORD: postgres
       CHECKPOINT_DIR: /tmp/sedona-checkpoints
+      KAFKA_STARTING_OFFSETS: ${KAFKA_STARTING_OFFSETS:-latest}
       SPARK_DRIVER_MEMORY: 1g
       SPARK_SHUFFLE_PARTITIONS: 4
     volumes:

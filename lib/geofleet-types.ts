@@ -140,6 +140,12 @@ export interface LiveAssignment {
   driverId: number
   distanceM: number
   rank: number
+  pickupLat: number | null
+  pickupLon: number | null
+  dropoffLat: number | null
+  dropoffLon: number | null
+  warehouseName: string | null
+  customerName: string | null
   recordedAt: string
 }
 
@@ -149,4 +155,57 @@ export interface LiveSnapshot {
   events: LiveZoneEvent[]
   assignments: LiveAssignment[]
   metrics: { drivers: number; events: number; assignments: number }
+}
+
+export interface DispatchCandidate {
+  driverId: number
+  rank: number
+  distanceM: number
+}
+
+export interface OrderQuote {
+  warehouseId: number
+  warehouseName: string
+  pickupLat: number
+  pickupLon: number
+  distanceKm: number
+  zoneId: number | null
+  zoneName: string | null
+  baseFee: number
+  perKm: number
+  surge: number
+  subtotal: number
+  total: number
+  pendingOrders: number
+  availableDrivers: number
+}
+
+export interface CreatedOrder {
+  id: number
+  eventId: string
+  status: string
+  customerId: number
+  warehouseId: number
+  totalPrice: number
+  distanceKm: number
+  surgeMultiplier: number
+  baseFee: number
+  createdAt: string
+  pickup: Coord
+  dropoff: Coord
+}
+
+export interface OrderDraft {
+  warehouseId: number
+  pickup: Coord
+  dropoff: Coord | null
+}
+
+export interface DispatchFocus {
+  orderId: number
+  pickup: Coord
+  dropoff: Coord | null
+  warehouseName: string | null
+  customerName: string | null
+  assignments: DispatchCandidate[]
 }

@@ -1,6 +1,7 @@
 import type {
   City,
   Coord,
+  CreatedOrder,
   Customer,
   DeliveryZone,
   Driver,
@@ -11,6 +12,7 @@ import type {
   LiveZoneEvent,
   MapData,
   Order,
+  OrderQuote,
   QueryMetrics,
   RestrictedArea,
   Warehouse,
@@ -71,9 +73,22 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init })
   const payload = await response.json()
   if (!response.ok) {
-    throw new Error(payload.error ?? `Request failed (${response.status})`)
+    throw new ApiError(
+      payload.error ?? `Request failed (${response.status})`,
+      payload.code
+    )
   }
   return payload as T
+}
+
+export class ApiError extends Error {
+  code?: string
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = "ApiError"
+    this.code = code
+  }
 }
 
 export async function loadSpatialEntities(): Promise<SpatialEntities> {
@@ -160,23 +175,67 @@ export async function runQuery(
   return response.data
 }
 
+export async function getOrderQuote(input: {
+  warehouseId: number
+  dropoffLat: number
+  dropoffLon: number
+}): Promise<OrderQuote> {
+  const response = await request<{ quote: OrderQuote }>("/api/orders/quote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  })
+  return response.quote
+}
+
+export async function createOrder(input: {
+  warehouseId: number
+  dropoffLat: number
+  dropoffLon: number
+  customerId?: number | null
+}): Promise<{ order: CreatedOrder; quote: OrderQuote }> {
+  return request<{ order: CreatedOrder; quote: OrderQuote }>("/api/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  })
+}
+
 export async function getLiveDrivers(): Promise<LiveDriverPosition[]> {
-  const res = await request<{ drivers: LiveDriverPosition[] }>("/api/live/drivers")
+  const res = await request<{ drivers: LiveDriverPosition[] }>(
+    "/api/live/drivers"
+  )
   return res.drivers
 }
 
 export async function getLiveZoneEvents(limit = 100): Promise<LiveZoneEvent[]> {
-  const res = await request<{ events: LiveZoneEvent[] }>(`/api/live/zone-events?limit=${limit}`)
+  const res = await request<{ events: LiveZoneEvent[] }>(
+    `/api/live/zone-events?limit=${limit}`
+  )
   return res.events
 }
 
-export async function getLiveAssignments(limit = 100): Promise<LiveAssignment[]> {
-  const res = await request<{ assignments: LiveAssignment[] }>(`/api/live/assignments?limit=${limit}`)
+export async function getLiveAssignments(
+  limit = 100,
+  orderId?: number
+): Promise<LiveAssignment[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (orderId !== undefined) params.set("orderId", String(orderId))
+  const res = await request<{ assignments: LiveAssignment[] }>(
+    `/api/live/assignments?${params.toString()}`
+  )
   return res.assignments
 }
 
 export async function getProducerStatus() {
-  return request<{ running: boolean; sentPositions?: number; sentOrders?: number; lastError?: string | null; loopCount?: number; speedFactor?: number }>("/api/stream/control")
+  return request<{
+    running: boolean
+    sentPositions?: number
+    sentOrders?: number
+    lastError?: string | null
+    loopCount?: number
+    speedFactor?: number
+  }>("/api/stream/control")
 }
 
 export async function controlProducer(action: "start" | "stop") {
@@ -187,10 +246,17 @@ export async function controlProducer(action: "start" | "stop") {
   })
 }
 
-export function openLiveStream(onSnapshot: (snap: LiveSnapshot) => void, onError?: (err: unknown) => void) {
+export function openLiveStream(
+  onSnapshot: (snap: LiveSnapshot) => void,
+  onError?: (err: unknown) => void
+) {
   const es = new EventSource("/api/stream/live")
   es.addEventListener("snapshot", (e) => {
-    try { onSnapshot(JSON.parse((e as MessageEvent).data)) } catch (err) { onError?.(err) }
+    try {
+      onSnapshot(JSON.parse((e as MessageEvent).data))
+    } catch (err) {
+      onError?.(err)
+    }
   })
   es.onerror = (err) => onError?.(err)
   return () => es.close()

@@ -35,15 +35,15 @@ function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b,
 
 type Pt = [number, number] // [lon, lat]
 
-// Simplified land polygon for Casablanca-Mohammedia corridor (excludes sea).
-// Coarse coastline approximation; good enough to keep points off water.
+// Land polygon for the Casablanca-Mohammedia corridor.
+// The first edge follows the coastline (sea is west of it); the second edge
+// closes the polygon inland so every sampled point is on land.
 const LAND: Pt[] = [
-  [-7.72, 33.56], [-7.70, 33.57], [-7.67, 33.585], [-7.64, 33.595],
-  [-7.61, 33.602], [-7.58, 33.608], [-7.55, 33.612], [-7.52, 33.618],
-  [-7.49, 33.625], [-7.46, 33.635], [-7.43, 33.655], [-7.40, 33.675],
-  [-7.37, 33.695], [-7.35, 33.71], [-7.35, 33.72], [-7.38, 33.72],
-  [-7.45, 33.71], [-7.52, 33.69], [-7.58, 33.67], [-7.63, 33.65],
-  [-7.67, 33.63], [-7.70, 33.61], [-7.72, 33.59], [-7.72, 33.56],
+  [-7.72, 33.50], [-7.70, 33.56], [-7.68, 33.58], [-7.66, 33.59],
+  [-7.63, 33.60], [-7.59, 33.605], [-7.55, 33.61], [-7.51, 33.62],
+  [-7.47, 33.64], [-7.44, 33.66], [-7.41, 33.68], [-7.38, 33.70],
+  [-7.35, 33.72], [-7.33, 33.73],
+  [-7.33, 33.50], [-7.72, 33.50],
 ]
 
 function pointInPoly([x, y]: Pt, poly: Pt[]) {
@@ -64,7 +64,7 @@ const clusters: Array<{ name: string; lon: number; lat: number; sigmaLon: number
   { name: "Ain Sebaa", lon: -7.541, lat: 33.608, sigmaLon: 0.016, sigmaLat: 0.010, weight: 0.16 },
   { name: "Sidi Bernoussi", lon: -7.505, lat: 33.615, sigmaLon: 0.015, sigmaLat: 0.009, weight: 0.10 },
   { name: "Mohammedia", lon: -7.383, lat: 33.686, sigmaLon: 0.014, sigmaLat: 0.010, weight: 0.14 },
-  { name: "Port/Aero", lon: -7.60, lat: 33.605, sigmaLon: 0.020, sigmaLat: 0.008, weight: 0.10 },
+  { name: "Port/Aero", lon: -7.575, lat: 33.605, sigmaLon: 0.020, sigmaLat: 0.008, weight: 0.10 },
 ]
 const cumWeights: number[] = []
 { let s = 0; for (const c of clusters) { s += c.weight; cumWeights.push(s) } }
@@ -104,7 +104,7 @@ const restrictions = [
 const warehouses = [
   { name: "Casa Port Hub", lon: -7.613, lat: 33.601, capacity: 800 },
   { name: "Maarif Fulfillment", lon: -7.647, lat: 33.588, capacity: 600 },
-  { name: "Ain Sebaa Depot", lon: -7.544, lat: 33.613, capacity: 500 },
+  { name: "Ain Sebaa Depot", lon: -7.544, lat: 33.607, capacity: 500 },
   { name: "Mohammedia Hub", lon: -7.389, lat: 33.692, capacity: 450 },
 ]
 
