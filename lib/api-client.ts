@@ -10,6 +10,7 @@ import type {
   LiveDriverPosition,
   LiveSnapshot,
   LiveZoneEvent,
+  OrderLifecycle,
   MapData,
   Order,
   OrderQuote,
@@ -199,6 +200,23 @@ export async function createOrder(input: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   })
+}
+
+export async function getOrderLifecycle(
+  orderId: number
+): Promise<OrderLifecycle> {
+  const res = await request<{ order: OrderLifecycle }>(`/api/orders/${orderId}`)
+  return res.order
+}
+
+export async function assignOrderDriver(
+  orderId: number
+): Promise<OrderLifecycle> {
+  const res = await request<{ order: OrderLifecycle }>(
+    `/api/orders/${orderId}/assign`,
+    { method: "POST" }
+  )
+  return res.order
 }
 
 export async function getLiveDrivers(): Promise<LiveDriverPosition[]> {

@@ -1,7 +1,11 @@
 import { createHash } from "crypto"
 
 import { prisma } from "@/lib/prisma"
-import type { CreatedOrder, OrderQuote } from "@/lib/geofleet-types"
+import type {
+  CreatedOrder,
+  OrderLifecycle,
+  OrderQuote,
+} from "@/lib/geofleet-types"
 
 const DEFAULT_TARIF_KM = 3
 const DEFAULT_BASE_FEE = 25
@@ -376,4 +380,138 @@ async function publishOrderEvent(payload: OrderEventPayload) {
       502
     )
   }
+}
+
+type LifecycleRow = {
+  orderId: number
+  status: OrderLifecycle["status"]
+  driverId: number | null
+  assignedAt: Date | null
+  deliveredAt: Date | null
+  pickupLat: number
+  pickupLon: number
+  dropoffLat: number | null
+  dropoffLon: number | null
+  warehouseName: string
+  customerName: string
+}
+
+function mapLifecycle(row: LifecycleRow): OrderLifecycle {
+  return {
+    orderId: Number(row.orderId),
+    status: row.status,
+    driverId: row.driverId === null ? null : Number(row.driverId),
+    assignedAt: row.assignedAt ? row.assignedAt.toISOString() : null,
+    deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+    pickup: [Number(row.pickupLat), Number(row.pickupLon)],
+    dropoff:
+      row.dropoffLat === null || row.dropoffLon === null
+        ? null
+        : [Number(row.dropoffLat), Number(row.dropoffLon)],
+    warehouseName: row.warehouseName,
+    customerName: row.customerName,
+  }
+}
+
+export async function getOrderLifecycle(
+  orderId: number
+): Promise<OrderLifecycle> {
+  const rows = await prisma.$queryRaw<LifecycleRow[]>`
+    SELECT o.id AS "orderId", o.status::text AS status, o.driver_id AS "driverId",
+           o.assigned_at AS "assignedAt", o.delivered_at AS "deliveredAt",
+           ST_Y(w.location) AS "pickupLat", ST_X(w.location) AS "pickupLon",
+           ST_Y(COALESCE(o.dropoff_point, c.address_point)) AS "dropoffLat",
+           ST_X(COALESCE(o.dropoff_point, c.address_point)) AS "dropoffLon",
+           w.name AS "warehouseName", c.full_name AS "customerName"
+    FROM orders o
+    JOIN warehouses w ON w.id = o.warehouse_id
+    JOIN customers c ON c.id = o.customer_id
+    WHERE o.id = ${orderId}
+  `
+  if (!rows[0]) {
+    throw new OrderServiceError("ORDER_NOT_FOUND", "Order not found", 404)
+  }
+  return mapLifecycle(rows[0])
+}
+
+/**
+ * Manually assign the best eligible driver from the latest Sedona
+ * dispatch_assignments batch (rank order). The producer also auto-assigns
+ * fresh orders; both paths use the same guards: one active order per driver.
+ */
+export async function assignBestDriver(
+  orderId: number
+): Promise<OrderLifecycle> {
+  const current = await getOrderLifecycle(orderId)
+  if (current.status !== "PENDING") {
+    throw new OrderServiceError(
+      "ORDER_NOT_PENDING",
+      `Order is already ${current.status}`,
+      409
+    )
+  }
+
+  const candidates = await prisma.$queryRaw<Array<{ driverId: number }>>`
+    WITH latest AS (
+      SELECT MAX(recorded_at) AS recorded_at
+      FROM dispatch_assignments
+      WHERE order_id = ${orderId}
+    )
+    SELECT da.driver_id AS "driverId"
+    FROM dispatch_assignments da
+    JOIN latest l ON l.recorded_at = da.recorded_at
+    WHERE da.order_id = ${orderId}
+    ORDER BY da.rank ASC
+  `
+  if (!candidates.length) {
+    throw new OrderServiceError(
+      "ASSIGNMENTS_NOT_READY",
+      "No Sedona candidates yet for this order",
+      404
+    )
+  }
+
+  for (const candidate of candidates) {
+    const driverId = Number(candidate.driverId)
+    const claimed = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id FROM drivers WHERE id = ${driverId} FOR UPDATE
+      `
+      if (!locked[0]) return false
+      const active = await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id FROM orders
+        WHERE driver_id = ${driverId}
+          AND status IN ('ASSIGNED'::"OrderStatus", 'PICKED_UP'::"OrderStatus", 'IN_TRANSIT'::"OrderStatus")
+        LIMIT 1
+      `
+      if (active.length) return false
+      const live = await tx.$queryRaw<Array<{ driver_id: number }>>`
+        SELECT driver_id FROM driver_positions_latest
+        WHERE driver_id = ${driverId} AND status = 'AVAILABLE'
+      `
+      if (!live.length) return false
+      const updated = await tx.$queryRaw<Array<{ id: number }>>`
+        UPDATE orders
+        SET status = 'ASSIGNED'::"OrderStatus", driver_id = ${driverId}, assigned_at = now()
+        WHERE id = ${orderId}
+          AND status = 'PENDING'::"OrderStatus"
+          AND driver_id IS NULL
+        RETURNING id
+      `
+      if (!updated.length) return false
+      await tx.$queryRaw`
+        UPDATE drivers
+        SET status = 'BUSY'::"DriverStatus", updated_at = now()
+        WHERE id = ${driverId}
+      `
+      return true
+    })
+    if (claimed) return getOrderLifecycle(orderId)
+  }
+
+  throw new OrderServiceError(
+    "NO_DRIVER_AVAILABLE",
+    "No candidate driver is currently available",
+    409
+  )
 }

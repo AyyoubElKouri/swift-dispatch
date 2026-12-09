@@ -598,6 +598,26 @@ function MapCanvas({
               {dispatchFocus.customerName ?? t("map.customer")}
             </p>
           ) : null}
+          {dispatchFocus.status ? (
+            <p className="mt-1">
+              <span className="rounded-full border border-terracotta/40 bg-terracotta/10 px-1.5 py-0.5 font-semibold text-terracotta">
+                {t(
+                  `lifecycle.${dispatchFocus.status.toLowerCase()}` as
+                    | "lifecycle.pending"
+                    | "lifecycle.assigned"
+                    | "lifecycle.picked_up"
+                    | "lifecycle.in_transit"
+                    | "lifecycle.delivered"
+                    | "lifecycle.cancelled"
+                )}
+              </span>
+              {dispatchFocus.driverId ? (
+                <span className="ms-1 font-mono font-semibold text-foreground">
+                  D{dispatchFocus.driverId}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
           {bestCandidate ? (
             <p className="mt-1 text-foreground">
               {t("map.bestDriver")}:{" "}

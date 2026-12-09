@@ -208,4 +208,18 @@ export interface DispatchFocus {
   warehouseName: string | null
   customerName: string | null
   assignments: DispatchCandidate[]
+  status?: OrderStatus | string
+  driverId?: number | null
+}
+
+export interface OrderLifecycle {
+  orderId: number
+  status: OrderStatus
+  driverId: number | null
+  assignedAt: string | null
+  deliveredAt: string | null
+  pickup: Coord
+  dropoff: Coord | null
+  warehouseName: string
+  customerName: string
 }

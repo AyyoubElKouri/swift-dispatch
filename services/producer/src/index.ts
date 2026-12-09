@@ -16,6 +16,7 @@ const ORDERS_PER_SEC =
     : 0.2
 const LOOP = (process.env.LOOP ?? "true") === "true"
 const AUTO_START = (process.env.AUTO_START ?? "false") === "true"
+const AUTO_ASSIGN = (process.env.AUTO_ASSIGN ?? "true") === "true"
 const TICK_MS = Math.max(500, Math.floor(3000 / SPEED_FACTOR))
 const SIM_DT_S = (TICK_MS / 1000) * SPEED_FACTOR
 const MAX_TURN_DEG = 25
@@ -31,6 +32,18 @@ const kafka = new Kafka({
 })
 const producer = kafka.producer()
 
+type TaskPhase = "TO_PICKUP" | "AT_PICKUP" | "TO_DROPOFF"
+
+type DriverTask = {
+  orderId: number
+  phase: TaskPhase
+  phaseTick: number
+  pickupLat: number
+  pickupLon: number
+  dropoffLat: number
+  dropoffLon: number
+}
+
 type DriverState = {
   driverId: number
   lat: number
@@ -41,6 +54,7 @@ type DriverState = {
   rand: () => number
   targetLat: number
   targetLon: number
+  task: DriverTask | null
 }
 type OrderRow = {
   event_id: string
@@ -62,6 +76,7 @@ let sentOrders = 0
 let lastError: string | null = null
 let loopCount = 0
 let tick = 0
+let activeTaskCount = 0
 
 function mulberry32(seed: number) {
   let t = seed >>> 0
@@ -190,6 +205,7 @@ async function loadDrivers(): Promise<DriverState[]> {
       rand,
       targetLat: lat,
       targetLon: lon,
+      task: null,
     }
     planTarget(driver)
     return driver
@@ -269,19 +285,271 @@ function stepDriver(d: DriverState) {
     d.lat = nextLat
     d.lon = nextLon
   } else {
-    // bounce off water/edge and head to a new inland target
+    // bounce off water/edge; a tasked driver keeps its delivery target
     d.heading = (d.heading + 180) % 360
-    planTarget(d)
+    if (!d.task) planTarget(d)
   }
 
   const remainingKm = Math.hypot(
     (d.targetLat - d.lat) * 110.574,
     (d.targetLon - d.lon) * 111.32 * Math.cos((d.lat * Math.PI) / 180)
   )
-  if (remainingKm < 0.1) planTarget(d)
+  if (remainingKm < 0.1 && !d.task) planTarget(d)
 
-  // occasional status flip for realism, deterministic per driver
-  if (r() < 0.002) d.status = d.status === "AVAILABLE" ? "BUSY" : "AVAILABLE"
+  // occasional status flip for realism (never while carrying an order)
+  if (!d.task && r() < 0.002)
+    d.status = d.status === "AVAILABLE" ? "BUSY" : "AVAILABLE"
+}
+
+type ManagedOrderRow = {
+  order_id: number
+  driver_id: number
+  status: string
+  pickup_lat: number
+  pickup_lon: number
+  dropoff_lat: number
+  dropoff_lon: number
+}
+
+function distanceKmTo(d: DriverState, lat: number, lon: number) {
+  return Math.hypot(
+    (lat - d.lat) * 110.574,
+    (lon - d.lon) * 111.32 * Math.cos((d.lat * Math.PI) / 180)
+  )
+}
+
+function attachTask(
+  d: DriverState,
+  row: {
+    order_id: number
+    status: string
+    pickup_lat: number
+    pickup_lon: number
+    dropoff_lat: number
+    dropoff_lon: number
+  }
+) {
+  const phase: TaskPhase =
+    row.status === "PICKED_UP"
+      ? "AT_PICKUP"
+      : row.status === "ASSIGNED"
+        ? "TO_PICKUP"
+        : "TO_DROPOFF"
+  d.task = {
+    orderId: Number(row.order_id),
+    phase,
+    phaseTick: tick,
+    pickupLat: Number(row.pickup_lat),
+    pickupLon: Number(row.pickup_lon),
+    dropoffLat: Number(row.dropoff_lat),
+    dropoffLon: Number(row.dropoff_lon),
+  }
+  d.status = "BUSY"
+  if (phase === "TO_PICKUP") {
+    d.targetLat = d.task.pickupLat
+    d.targetLon = d.task.pickupLon
+  } else {
+    d.targetLat = d.task.dropoffLat
+    d.targetLon = d.task.dropoffLon
+  }
+}
+
+/** Reconcile in-memory driver tasks with orders assigned in the database. */
+async function syncTasks(drivers: DriverState[]) {
+  const { rows } = await pool.query<ManagedOrderRow>(`
+    SELECT o.id AS order_id, o.driver_id, o.status::text AS status,
+           ST_Y(w.location) AS pickup_lat, ST_X(w.location) AS pickup_lon,
+           ST_Y(COALESCE(o.dropoff_point, c.address_point)) AS dropoff_lat,
+           ST_X(COALESCE(o.dropoff_point, c.address_point)) AS dropoff_lon
+    FROM orders o
+    JOIN warehouses w ON w.id = o.warehouse_id
+    JOIN customers c ON c.id = o.customer_id
+    WHERE o.driver_id IS NOT NULL
+      AND o.assigned_at IS NOT NULL
+      AND o.status IN ('ASSIGNED'::"OrderStatus", 'PICKED_UP'::"OrderStatus", 'IN_TRANSIT'::"OrderStatus")
+      AND COALESCE(o.dropoff_point, c.address_point) IS NOT NULL
+  `)
+  const byId = new Map(drivers.map((d) => [d.driverId, d]))
+  const activeIds = new Set<number>()
+  for (const row of rows) {
+    activeIds.add(Number(row.order_id))
+    const d = byId.get(Number(row.driver_id))
+    if (!d) continue
+    if (d.task?.orderId === Number(row.order_id)) continue
+    if (d.task) continue
+    attachTask(d, row)
+  }
+  for (const d of drivers) {
+    if (d.task && !activeIds.has(d.task.orderId)) {
+      d.task = null
+      if (d.status === "BUSY") d.status = "AVAILABLE"
+      planTarget(d)
+    }
+  }
+  activeTaskCount = drivers.filter((d) => d.task).length
+}
+
+/** Atomically claim an order for a driver (one active order per driver). */
+async function claimOrder(orderId: number, driverId: number): Promise<boolean> {
+  const client = await pool.connect()
+  try {
+    await client.query("BEGIN")
+    const drv = await client.query(
+      "SELECT id FROM drivers WHERE id = $1 FOR UPDATE",
+      [driverId]
+    )
+    if (!drv.rows.length) {
+      await client.query("ROLLBACK")
+      return false
+    }
+    const active = await client.query(
+      `SELECT 1 FROM orders
+       WHERE driver_id = $1
+         AND status IN ('ASSIGNED'::"OrderStatus", 'PICKED_UP'::"OrderStatus", 'IN_TRANSIT'::"OrderStatus")
+       LIMIT 1`,
+      [driverId]
+    )
+    if (active.rows.length) {
+      await client.query("ROLLBACK")
+      return false
+    }
+    const upd = await client.query(
+      `UPDATE orders
+       SET status = 'ASSIGNED'::"OrderStatus", driver_id = $1, assigned_at = now()
+       WHERE id = $2 AND status = 'PENDING'::"OrderStatus" AND driver_id IS NULL
+       RETURNING id`,
+      [driverId, orderId]
+    )
+    if (!upd.rows.length) {
+      await client.query("ROLLBACK")
+      return false
+    }
+    await client.query(
+      `UPDATE drivers SET status = 'BUSY'::"DriverStatus", updated_at = now() WHERE id = $1`,
+      [driverId]
+    )
+    await client.query("COMMIT")
+    return true
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK")
+    } catch {}
+    console.error("claimOrder error", err)
+    return false
+  } finally {
+    client.release()
+  }
+}
+
+/**
+ * Auto-assign fresh pending orders to the best eligible driver from the
+ * latest Sedona dispatch_assignments batch.
+ */
+async function autoAssignPending(drivers: DriverState[]) {
+  if (!AUTO_ASSIGN) return
+  const { rows } = await pool.query<ManagedOrderRow & { rank: number }>(`
+    WITH recent AS (
+      SELECT DISTINCT ON (da.order_id) da.order_id, da.recorded_at AS batch_at
+      FROM dispatch_assignments da
+      WHERE da.recorded_at > now() - interval '30 minutes'
+      ORDER BY da.order_id, da.recorded_at DESC
+    )
+    SELECT o.id AS order_id, da.driver_id, da.rank,
+           o.status::text AS status,
+           ST_Y(w.location) AS pickup_lat, ST_X(w.location) AS pickup_lon,
+           ST_Y(COALESCE(o.dropoff_point, c.address_point)) AS dropoff_lat,
+           ST_X(COALESCE(o.dropoff_point, c.address_point)) AS dropoff_lon
+    FROM recent r
+    JOIN orders o ON o.id = r.order_id
+    JOIN dispatch_assignments da
+      ON da.order_id = r.order_id AND da.recorded_at = r.batch_at
+    JOIN warehouses w ON w.id = o.warehouse_id
+    JOIN customers c ON c.id = o.customer_id
+    JOIN driver_positions_latest l
+      ON l.driver_id = da.driver_id AND l.status = 'AVAILABLE'
+    WHERE o.status = 'PENDING'::"OrderStatus"
+      AND o.driver_id IS NULL
+      AND o.assigned_at IS NULL
+      AND o.created_at >= now() - interval '30 minutes'
+      AND COALESCE(o.dropoff_point, c.address_point) IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM orders a
+        WHERE a.driver_id = da.driver_id
+          AND a.status IN ('ASSIGNED'::"OrderStatus", 'PICKED_UP'::"OrderStatus", 'IN_TRANSIT'::"OrderStatus")
+      )
+    ORDER BY da.rank ASC, r.batch_at DESC
+    LIMIT 30
+  `)
+  const byId = new Map(drivers.map((d) => [d.driverId, d]))
+  const attempted = new Set<number>()
+  let claims = 0
+  for (const row of rows) {
+    if (claims >= 3) break
+    const orderId = Number(row.order_id)
+    if (attempted.has(orderId)) continue
+    attempted.add(orderId)
+    const d = byId.get(Number(row.driver_id))
+    if (!d || d.task || d.status !== "AVAILABLE") continue
+    if (await claimOrder(orderId, d.driverId)) {
+      attachTask(d, { ...row, status: "ASSIGNED" })
+      claims += 1
+    }
+  }
+  activeTaskCount = drivers.filter((d) => d.task).length
+}
+
+/** After a short dwell at the warehouse, mark the order in transit. */
+async function advancePickedUp(d: DriverState) {
+  if (!d.task || d.task.phase !== "AT_PICKUP") return
+  if (tick - d.task.phaseTick < 3) return
+  await pool.query(
+    `UPDATE orders SET status = 'IN_TRANSIT'::"OrderStatus"
+     WHERE id = $1 AND status = 'PICKED_UP'::"OrderStatus"`,
+    [d.task.orderId]
+  )
+  d.task.phase = "TO_DROPOFF"
+  d.task.phaseTick = tick
+  d.targetLat = d.task.dropoffLat
+  d.targetLon = d.task.dropoffLon
+}
+
+async function handleArrivals(drivers: DriverState[]) {
+  for (const d of drivers) {
+    if (!d.task || d.task.phase === "AT_PICKUP") continue
+    const targetLat =
+      d.task.phase === "TO_PICKUP" ? d.task.pickupLat : d.task.dropoffLat
+    const targetLon =
+      d.task.phase === "TO_PICKUP" ? d.task.pickupLon : d.task.dropoffLon
+    if (distanceKmTo(d, targetLat, targetLon) >= 0.08) continue
+
+    if (d.task.phase === "TO_PICKUP") {
+      await pool.query(
+        `UPDATE orders SET status = 'PICKED_UP'::"OrderStatus"
+         WHERE id = $1 AND status = 'ASSIGNED'::"OrderStatus"`,
+        [d.task.orderId]
+      )
+      d.task.phase = "AT_PICKUP"
+      d.task.phaseTick = tick
+    } else {
+      const orderId = d.task.orderId
+      await pool.query(
+        `UPDATE orders
+         SET status = 'DELIVERED'::"OrderStatus", delivered_at = now()
+         WHERE id = $1
+           AND status IN ('PICKED_UP'::"OrderStatus", 'IN_TRANSIT'::"OrderStatus")`,
+        [orderId]
+      )
+      await pool.query(
+        `UPDATE drivers SET status = 'AVAILABLE'::"DriverStatus", updated_at = now()
+         WHERE id = $1`,
+        [d.driverId]
+      )
+      d.task = null
+      d.status = "AVAILABLE"
+      planTarget(d)
+    }
+  }
+  activeTaskCount = drivers.filter((d) => d.task).length
 }
 
 async function runSimulation() {
@@ -301,6 +569,9 @@ async function runSimulation() {
       // steady order replay for dispatch demo
       while (running && !stopRequested) {
         tick++
+        await syncTasks(drivers)
+        await autoAssignPending(drivers)
+        for (const d of drivers) await advancePickedUp(d)
         const ts = new Date().toISOString()
         const batch: { key: string; value: string }[] = []
         for (const d of drivers) {
@@ -324,6 +595,7 @@ async function runSimulation() {
             }),
           })
         }
+        await handleArrivals(drivers)
         for (let i = 0; i < batch.length; i += 200)
           await publishBatch("driver.positions", batch.slice(i, i + 200))
         sentPositions += batch.length
@@ -432,6 +704,8 @@ const server = http.createServer(async (req, res) => {
         simDtS: SIM_DT_S,
         ordersPerSec: ORDERS_PER_SEC,
         runId: RUN_ID,
+        autoAssign: AUTO_ASSIGN,
+        activeTasks: activeTaskCount,
         loop: LOOP,
         tickMs: TICK_MS,
       })

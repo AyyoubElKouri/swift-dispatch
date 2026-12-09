@@ -46,6 +46,8 @@ résultats dans PostGIS. Next.js les relit (`/api/stream/live`, SSE) et le dashb
 affiche sur la carte et dans les panneaux « Temps réel » / « Nouvelle commande ».
 La création d'une commande passe par `POST /api/orders` (Next.js) : insertion dans PostGIS,
 puis appel HTTP `POST /publish-order` sur le producer qui publie un événement `CREATED`.
+Le producer assigne ensuite automatiquement le meilleur chauffeur éligible du top 3
+(`AUTO_ASSIGN=true` par défaut) et pilote son cycle de vie jusqu'à la livraison.
 
 ### Lancement
 
@@ -93,6 +95,8 @@ docker compose down -v                   # supprime aussi les données (repart d
 - `TARIF_KM` : prix au kilomètre en MAD (défaut `3`).
 - `SURGE_SENSITIVITY` : poids de la demande récente sur le surge (défaut `10`).
 - Également utiles : `DATABASE_URL`, `KAFKA_BROKERS`, `PRODUCER_URL`, `PRODUCER_LOOP`, `PRODUCER_AUTO_START`.
+- `AUTO_ASSIGN` : assignation automatique du meilleur chauffeur éligible du top 3 Sedona
+  aux nouvelles commandes (défaut `true`, désactivable ; voir ci-dessous).
 
 ### Formule du prix
 
@@ -124,18 +128,34 @@ curl -s -X POST http://localhost:3000/api/orders -H 'Content-Type: application/j
 
 # top 3 Sedona pour la commande créée
 curl -s "http://localhost:3000/api/live/assignments?orderId=<id>"
+
+# cycle de vie (Niveau 2) : statut + chauffeur assigné
+curl -s http://localhost:3000/api/orders/<id>
+# assignation manuelle (secours si AUTO_ASSIGN=false)
+curl -s -X POST http://localhost:3000/api/orders/<id>/assign
 ```
 
 Kafka UI (`http://localhost:8080`) permet de vérifier les topics `driver.positions`,
 `order.events`, `dispatch.assignments` et `zone.events`.
 
+### Cycle de vie d'une commande (Niveau 2)
+
+Dès que Sedona a publié le top 3 d'une commande récente, le producer assigne le
+meilleur chauffeur **éligible** (rang 1, sinon 2 puis 3 : libre, position `AVAILABLE`,
+sans autre commande active) : la commande passe à `ASSIGNED` (`assigned_at` renseigné,
+`drivers.status = BUSY`). Le chauffeur roule ensuite réellement vers l'entrepôt
+(`PICKED_UP` sur place), puis vers le client (`IN_TRANSIT` → `DELIVERED`,
+`delivered_at` renseigné, chauffeur repassé `AVAILABLE`). Le statut est visible en
+direct dans le panneau « Temps réel » et sur la carte ; `POST /api/orders/<id>/assign`
+permet la même assignation manuellement.
+
 ### Limites connues
 
-- Sedona **propose** le top 3 (`dispatch_assignments`) mais n'assigne pas : le rang 1 reste
-  une proposition, `orders.status` et `drivers.status` ne changent pas (pas de BUSY,
-  PICKED_UP ou DELIVERED).
-- Pas de cycle de vie live de la commande (statut figé sur `PENDING`).
-- Les distances sont à vol d'oiseau (`ST_Distance` sur geography), pas des itinéraires routiers.
+- Le cycle de vie ne concerne que les commandes ayant un `assigned_at` (nouvelles
+  commandes assignées automatiquement ou manuellement) ; les commandes historiques
+  du seed gardent leur statut initial.
+- Les distances sont à vol d'oiseau (`ST_Distance` sur geography, `ST_DistanceSphere`
+  côté Sedona), pas des itinéraires routiers.
 - Les checkpoints Sedona vivent dans un volume Docker : à réinitialiser si le format des
   événements change.
 
