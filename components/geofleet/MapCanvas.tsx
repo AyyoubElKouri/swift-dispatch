@@ -37,6 +37,7 @@ export interface LayerState {
   restricted: boolean
   warehouses: boolean
   customers: boolean
+  orders: boolean
   drivers: boolean
   routes: boolean
   telemetry: boolean
@@ -59,6 +60,7 @@ interface MapCanvasProps {
   onClearDispatchFocus?: () => void
   orderDraft?: OrderDraft | null
   pickMode?: boolean
+  demoMode?: boolean
   onMapClick: (point: Coord) => void
 }
 
@@ -75,15 +77,6 @@ const warehouseIcon = L.divIcon({
   )}</div>`,
   iconSize: [30, 30],
   iconAnchor: [15, 15],
-})
-
-const customerIcon = L.divIcon({
-  className: "gf-marker-wrap",
-  html: `<div class="gf-marker gf-marker-customer" title="Customer">${iconMarkup(
-    <MapPin />
-  )}</div>`,
-  iconSize: [22, 22],
-  iconAnchor: [11, 11],
 })
 
 const customerHighlightIcon = L.divIcon({
@@ -155,6 +148,34 @@ const STATUS_COLORS: Record<string, { color: string; fill: string }> = {
   AVAILABLE: { color: "#2F855A", fill: "#48BB78" },
   BUSY: { color: "#C05621", fill: "#ED8936" },
   OFFLINE: { color: "#718096", fill: "#A0AEC0" },
+}
+
+const ORDER_STATUS_COLORS: Record<string, { color: string; fill: string }> = {
+  PENDING: { color: "#B7791F", fill: "#ECC94B" },
+  ASSIGNED: { color: "#2B6CB0", fill: "#63B3ED" },
+  PICKED_UP: { color: "#6B46C1", fill: "#B794F4" },
+  IN_TRANSIT: { color: "#3F503A", fill: "#68D391" },
+  DELIVERED: { color: "#2F855A", fill: "#48BB78" },
+  CANCELLED: { color: "#9B2C2C", fill: "#FC8181" },
+}
+
+function orderStatusColor(status: string) {
+  return ORDER_STATUS_COLORS[status] ?? ORDER_STATUS_COLORS.PENDING
+}
+
+function trafficColor(speedKmh: number) {
+  if (speedKmh < 12) return "#B3261E"
+  if (speedKmh <= 25) return "#C05621"
+  return "#2F855A"
+}
+
+function sampleEvenly<T>(items: T[], max: number): T[] {
+  if (items.length <= max) return items
+  const step = items.length / max
+  return Array.from(
+    { length: max },
+    (_, index) => items[Math.floor(index * step)]
+  )
 }
 
 function statusColor(status: string) {
@@ -346,6 +367,7 @@ function MapCanvas({
   onClearDispatchFocus,
   orderDraft = null,
   pickMode = false,
+  demoMode = true,
   onMapClick,
 }: MapCanvasProps) {
   const { t } = useI18n()
@@ -471,6 +493,67 @@ function MapCanvas({
     ? [...dispatchFocus.assignments].sort((a, b) => a.rank - b.rank)[0]
     : null
 
+  const customerLookup = useMemo(
+    () =>
+      new Map(customers.map((customer) => [customer.id, customer.fullName])),
+    [customers]
+  )
+
+  const displayCustomers = useMemo(() => {
+    if (!demoMode) return customers
+    const highlighted = customers.filter((customer) =>
+      overlay.highlightCustomerIds.has(customer.id)
+    )
+    return Array.from(
+      new Map(
+        [...sampleEvenly(customers, 20), ...highlighted].map((customer) => [
+          customer.id,
+          customer,
+        ])
+      ).values()
+    )
+  }, [customers, demoMode, overlay.highlightCustomerIds])
+
+  const displayOrders = useMemo(() => {
+    if (!demoMode) return orders
+    const flagged = orders.filter((order) =>
+      overlay.flaggedOrderIds.has(order.id)
+    )
+    return Array.from(
+      new Map(
+        [...sampleEvenly(orders, 20), ...flagged].map((order) => [
+          order.id,
+          order,
+        ])
+      ).values()
+    )
+  }, [orders, demoMode, overlay.flaggedOrderIds])
+
+  const displayLiveDrivers = useMemo(() => {
+    if (!demoMode) return liveDrivers
+    const focusIds = new Set(
+      dispatchFocus?.assignments.map((assignment) => assignment.driverId) ?? []
+    )
+    const important = liveDrivers.filter(
+      (driver) =>
+        focusIds.has(driver.driverId) ||
+        overlay.highlightedDriverIds.has(driver.driverId)
+    )
+    return Array.from(
+      new Map(
+        [...sampleEvenly(liveDrivers, 80), ...important].map((driver) => [
+          driver.driverId,
+          driver,
+        ])
+      ).values()
+    )
+  }, [liveDrivers, demoMode, dispatchFocus, overlay.highlightedDriverIds])
+
+  const displayGpsLogs = useMemo(
+    () => (demoMode ? sampleEvenly(driverGpsLogs, 120) : driverGpsLogs),
+    [driverGpsLogs, demoMode]
+  )
+
   const mapBounds =
     city.boundary.length > 0
       ? L.latLngBounds(city.boundary.map(point)).pad(0.12)
@@ -486,6 +569,9 @@ function MapCanvas({
       <div className="pointer-events-none absolute start-3 top-3 z-[500] rounded-md border border-border/80 bg-card/90 px-2.5 py-2 text-[10px] shadow-sm backdrop-blur">
         <p className="font-semibold text-foreground">{t("map.title")}</p>
         <p className="text-muted-foreground">{t("map.hint")}</p>
+        {demoMode ? (
+          <p className="mt-1 max-w-64 text-terracotta">{t("map.demoBadge")}</p>
+        ) : null}
       </div>
       {dispatchFocus ? (
         <div className="absolute end-3 top-3 z-[500] w-60 rounded-md border border-terracotta/40 bg-card/95 px-2.5 py-2 text-[10px] shadow-md backdrop-blur">
@@ -690,19 +776,22 @@ function MapCanvas({
           : null}
 
         {layers.telemetry
-          ? driverGpsLogs.slice(0, 5000).map((log) => (
-              <CircleMarker
-                key={`gps-${log.id}`}
-                center={point(log.recordedPoint)}
-                radius={2.0}
-                pathOptions={{
-                  color: "#6B7A5A",
-                  fillColor: "#6B7A5A",
-                  fillOpacity: 0.45,
-                  weight: 0.5,
-                }}
-              />
-            ))
+          ? displayGpsLogs.map((log) => {
+              const color = trafficColor(log.speedKmh)
+              return (
+                <CircleMarker
+                  key={`gps-${log.id}`}
+                  center={point(log.recordedPoint)}
+                  radius={2.2}
+                  pathOptions={{
+                    color,
+                    fillColor: color,
+                    fillOpacity: 0.55,
+                    weight: 0.5,
+                  }}
+                />
+              )
+            })
           : null}
 
         {layers.warehouses
@@ -727,21 +816,17 @@ function MapCanvas({
           : null}
 
         {layers.customers
-          ? customers
-              .filter(
-                (c) => overlay.highlightCustomerIds.has(c.id) || c.id % 25 === 0
-              )
-              .slice(0, 800)
-              .map((customer) => {
-                const highlighted = overlay.highlightCustomerIds.has(
-                  customer.id
-                )
+          ? displayCustomers.map((customer) => {
+              const highlighted = overlay.highlightCustomerIds.has(customer.id)
+              const position = point(customer.addressPoint)
+
+              if (highlighted) {
                 return (
                   <Marker
                     key={`customer-${customer.id}`}
-                    position={point(customer.addressPoint)}
-                    icon={highlighted ? customerHighlightIcon : customerIcon}
-                    zIndexOffset={highlighted ? 450 : 100}
+                    position={position}
+                    icon={customerHighlightIcon}
+                    zIndexOffset={450}
                   >
                     <Tooltip direction="top" offset={[0, -10]}>
                       <p className="font-semibold">{customer.fullName}</p>
@@ -751,12 +836,68 @@ function MapCanvas({
                     </Tooltip>
                   </Marker>
                 )
-              })
+              }
+
+              return (
+                <CircleMarker
+                  key={`customer-${customer.id}`}
+                  center={position as [number, number]}
+                  radius={2.5}
+                  pathOptions={{
+                    color: "#8A6D3B",
+                    weight: 0.7,
+                    fillColor: "#C9A227",
+                    fillOpacity: 0.7,
+                  }}
+                >
+                  <Tooltip direction="top" offset={[0, -3]}>
+                    <p className="font-semibold">{customer.fullName}</p>
+                    <p className="text-muted-foreground">
+                      {customer.streetAddress}
+                    </p>
+                    <p className="text-muted-foreground">{customer.phone}</p>
+                  </Tooltip>
+                </CircleMarker>
+              )
+            })
+          : null}
+
+        {layers.orders
+          ? displayOrders.map((order) => {
+              const destination =
+                order.deliveryRoute[order.deliveryRoute.length - 1]
+              if (!destination) return null
+              const oc = orderStatusColor(order.status)
+              return (
+                <CircleMarker
+                  key={`order-${order.id}`}
+                  center={point(destination) as [number, number]}
+                  radius={4}
+                  pathOptions={{
+                    color: oc.color,
+                    weight: 1.4,
+                    fillColor: oc.fill,
+                    fillOpacity: 0.9,
+                  }}
+                >
+                  <Tooltip direction="top" offset={[0, -5]}>
+                    <p className="font-semibold">
+                      #{order.id} · {order.status}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {customerLookup.get(order.customerId) ??
+                        t("map.customer")}{" "}
+                      · {order.deliveryFee} MAD
+                    </p>
+                  </Tooltip>
+                </CircleMarker>
+              )
+            })
           : null}
 
         {layers.drivers
-          ? liveDrivers.length > 0
-            ? liveDrivers
+          ? displayLiveDrivers.length > 0
+            ? displayLiveDrivers
                 .filter((d) =>
                   pointInCityBoundary([d.lat, d.lon], city.boundary)
                 )
@@ -795,7 +936,7 @@ function MapCanvas({
                       driver.status !== "OFFLINE")
                   )
                 })
-                .slice(0, 300)
+                .slice(0, demoMode ? 40 : 300)
                 .map((driver) => {
                   const rank = overlay.highlightedDriverIds.get(driver.id)
                   const sc = statusColor(driver.status)
@@ -1125,6 +1266,23 @@ function MapCanvas({
                 </div>
               ))}
               <div className="flex items-center gap-2">
+                <span
+                  className="size-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: "#C9A227" }}
+                />
+                <span>{t("map.customer")}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className="size-2.5 shrink-0 rounded-full border"
+                  style={{
+                    backgroundColor: ORDER_STATUS_COLORS.PENDING.fill,
+                    borderColor: ORDER_STATUS_COLORS.PENDING.color,
+                  }}
+                />
+                <span>{t("map.activeOrders")}</span>
+              </div>
+              <div className="flex items-center gap-2">
                 <span className="size-2.5 shrink-0 rounded-sm border border-sage bg-sage/15" />
                 <span>{t("map.zone")}</span>
               </div>
@@ -1144,6 +1302,24 @@ function MapCanvas({
                 <span className="size-2.5 shrink-0 rounded-full border border-dashed border-terracotta" />
                 <span>{t("map.searchRadius")}</span>
               </div>
+            </div>
+            <p className="mt-2 font-semibold text-foreground">
+              {t("map.traffic")}
+            </p>
+            <div className="mt-1 space-y-0.5">
+              {[
+                ["#2F855A", t("map.trafficFluid")],
+                ["#C05621", t("map.trafficModerate")],
+                ["#B3261E", t("map.trafficDense")],
+              ].map(([color, label]) => (
+                <div key={label} className="flex items-center gap-2">
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: color }}
+                  />
+                  <span>{label}</span>
+                </div>
+              ))}
             </div>
             <div className="mt-1 text-muted-foreground">
               {t("map.dispatchHint")}

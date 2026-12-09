@@ -74,6 +74,8 @@ interface SpatialQueryPanelProps {
   error: string | null
   layers: LayerState
   onToggleLayer: (key: keyof LayerState) => void
+  demoMode: boolean
+  onToggleDemo: () => void
   gistOn: boolean
   activeQuery: QueryKind
   onChangeQuery: (query: QueryKind) => void
@@ -94,10 +96,7 @@ interface SpatialQueryPanelProps {
   streamError: string | null
   focusedOrderId: number | null
   focusedAssignments: LiveAssignment[]
-  onFocusAssignment: (
-    orderId: number,
-    assignments: LiveAssignment[]
-  ) => void
+  onFocusAssignment: (orderId: number, assignments: LiveAssignment[]) => void
   onClearFocus: () => void
   orderWarehouseId: number
   onOrderWarehouseChange: (id: number) => void
@@ -216,7 +215,9 @@ function QueryControls({
     return (
       <FieldGroup className="gap-3">
         <Field>
-          <FieldLabel htmlFor="q2-customer">{t("q2.customerAddress")}</FieldLabel>
+          <FieldLabel htmlFor="q2-customer">
+            {t("q2.customerAddress")}
+          </FieldLabel>
           <Select
             value={q2CustomerId === null ? "" : String(q2CustomerId)}
             onValueChange={(value) => {
@@ -491,6 +492,8 @@ export function SpatialQueryPanel({
   error,
   layers,
   onToggleLayer,
+  demoMode,
+  onToggleDemo,
   gistOn,
   activeQuery,
   onChangeQuery,
@@ -607,7 +610,12 @@ export function SpatialQueryPanel({
           onClearFocus={onClearFocus}
         />
         <div className="mt-2 mb-3">
-          <MapLayerControls layers={layers} onToggleLayer={onToggleLayer} />
+          <MapLayerControls
+            layers={layers}
+            onToggleLayer={onToggleLayer}
+            demoMode={demoMode}
+            onToggleDemo={onToggleDemo}
+          />
         </div>
         {error ? (
           <p

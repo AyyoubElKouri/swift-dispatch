@@ -51,10 +51,11 @@ const INITIAL_LAYERS: LayerState = {
   zones: true,
   restricted: true,
   warehouses: true,
-  customers: false,
+  customers: true,
+  orders: true,
   drivers: true,
   routes: false,
-  telemetry: false,
+  telemetry: true,
 }
 
 function orderErrorKey(error: unknown, fallback: string) {
@@ -94,6 +95,7 @@ function DispatchWorkspaceContent() {
   const [q3WarehouseId, setQ3WarehouseId] = useState(930001)
   const [q3Radius, setQ3Radius] = useState(2.5)
   const [layers, setLayers] = useState<LayerState>(INITIAL_LAYERS)
+  const [demoMode, setDemoMode] = useState(true)
   const [liveDrivers, setLiveDrivers] = useState<
     Array<{
       driverId: number
@@ -553,6 +555,8 @@ function DispatchWorkspaceContent() {
               error={queryError}
               layers={layers}
               onToggleLayer={handleToggleLayer}
+              demoMode={demoMode}
+              onToggleDemo={() => setDemoMode((value) => !value)}
               gistOn={gistOn}
               activeQuery={activeQuery}
               onChangeQuery={handleChangeQuery}
@@ -617,6 +621,7 @@ function DispatchWorkspaceContent() {
                 onClearDispatchFocus={handleClearDispatchFocus}
                 orderDraft={orderDraft}
                 pickMode={orderPickMode}
+                demoMode={demoMode}
                 onMapClick={handleMapClick}
               />
             ) : (
