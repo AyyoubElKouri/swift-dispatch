@@ -17,7 +17,12 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { controlProducer, getProducerStatus } from "@/lib/api-client"
-import type { LiveAssignment, LiveSnapshot } from "@/lib/geofleet-types"
+import type {
+  LiveAssignment,
+  LiveSnapshot,
+  OrderLifecycle,
+  OrderStatus,
+} from "@/lib/geofleet-types"
 import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -26,10 +31,10 @@ interface LivePanelProps {
   streamError: string | null
   focusedOrderId: number | null
   focusedAssignments: LiveAssignment[]
-  onFocusAssignment: (
-    orderId: number,
-    assignments: LiveAssignment[]
-  ) => void
+  focusedLifecycle: OrderLifecycle | null
+  assigningFocused: boolean
+  onAssignFocused: () => void
+  onFocusAssignment: (orderId: number, assignments: LiveAssignment[]) => void
   onClearFocus: () => void
 }
 
@@ -87,6 +92,9 @@ export function LivePanel({
   streamError,
   focusedOrderId,
   focusedAssignments,
+  focusedLifecycle,
+  assigningFocused,
+  onAssignFocused,
   onFocusAssignment,
   onClearFocus,
 }: LivePanelProps) {
@@ -205,12 +213,7 @@ export function LivePanel({
           >
             {producer?.running ? t("live.running") : t("live.stopped")}
           </Badge>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={toggle}
-            disabled={busy}
-          >
+          <Button size="sm" variant="outline" onClick={toggle} disabled={busy}>
             {producer?.running ? (
               <Pause data-icon="inline-start" className="size-3.5" />
             ) : (
@@ -361,12 +364,93 @@ export function LivePanel({
                 {activeCandidates[0]?.customerName ?? "—"}
               </span>
             </p>
+            {focusedLifecycle && focusedLifecycle.orderId === activeOrderId ? (
+              <div className="mt-2 rounded border border-border/70 bg-card/70 p-2">
+                <p className="text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
+                  {t("lifecycle.status")}
+                  {focusedLifecycle.driverId !== null
+                    ? ` · D${focusedLifecycle.driverId}`
+                    : ""}
+                </p>
+                {focusedLifecycle.status === "CANCELLED" ? (
+                  <p className="mt-1 text-[10px] font-semibold text-destructive">
+                    {t("lifecycle.cancelled")}
+                  </p>
+                ) : (
+                  <ol className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        "PENDING",
+                        "ASSIGNED",
+                        "PICKED_UP",
+                        "IN_TRANSIT",
+                        "DELIVERED",
+                      ] as OrderStatus[]
+                    ).map((status, index) => {
+                      const currentIndex = (
+                        [
+                          "PENDING",
+                          "ASSIGNED",
+                          "PICKED_UP",
+                          "IN_TRANSIT",
+                          "DELIVERED",
+                        ] as OrderStatus[]
+                      ).indexOf(focusedLifecycle.status)
+                      const reached = index <= currentIndex
+                      return (
+                        <li key={status} className="flex items-center gap-1">
+                          <span
+                            className={cn(
+                              "rounded-full border px-1.5 py-0.5 text-[9px] font-semibold",
+                              reached
+                                ? "border-terracotta bg-terracotta text-white"
+                                : "border-border text-muted-foreground"
+                            )}
+                          >
+                            {t(
+                              `lifecycle.${status.toLowerCase()}` as
+                                | "lifecycle.pending"
+                                | "lifecycle.assigned"
+                                | "lifecycle.picked_up"
+                                | "lifecycle.in_transit"
+                                | "lifecycle.delivered"
+                            )}
+                          </span>
+                          {index < 4 ? (
+                            <span className="text-[9px] text-muted-foreground">
+                              →
+                            </span>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
+                {focusedLifecycle.status === "PENDING" ? (
+                  <Button
+                    size="sm"
+                    className="mt-2 h-7 w-full text-[11px]"
+                    onClick={onAssignFocused}
+                    disabled={assigningFocused}
+                  >
+                    {assigningFocused
+                      ? t("lifecycle.assigning")
+                      : t("lifecycle.assign")}
+                  </Button>
+                ) : null}
+                <p className="mt-1.5 text-[9px] leading-snug text-muted-foreground">
+                  {t("lifecycle.autoNote")}
+                </p>
+              </div>
+            ) : null}
             <div className="mt-1.5 space-y-1">
               {activeCandidates.map((candidate) => (
                 <button
                   type="button"
                   key={`${candidate.orderId}-${candidate.driverId}-${candidate.rank}`}
-                  onClick={() => focusOrder(candidate.orderId, activeCandidates)}
+                  onClick={() =>
+                    focusOrder(candidate.orderId, activeCandidates)
+                  }
                   className={cn(
                     "flex w-full items-center gap-2 rounded px-1.5 py-1 text-start transition-colors hover:bg-terracotta/10",
                     candidate.rank === 1 && "bg-terracotta/10"
@@ -394,9 +478,7 @@ export function LivePanel({
                       <span
                         className={cn(
                           "block h-1 rounded-full",
-                          candidate.rank === 1
-                            ? "bg-terracotta"
-                            : "bg-sage/60"
+                          candidate.rank === 1 ? "bg-terracotta" : "bg-sage/60"
                         )}
                         style={{
                           width: `${Math.max(

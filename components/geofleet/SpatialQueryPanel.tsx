@@ -47,6 +47,7 @@ import type {
   LiveAssignment,
   LiveSnapshot,
   Order,
+  OrderLifecycle,
   OrderQuote,
   RestrictedArea,
   Warehouse,
@@ -96,6 +97,9 @@ interface SpatialQueryPanelProps {
   streamError: string | null
   focusedOrderId: number | null
   focusedAssignments: LiveAssignment[]
+  focusedLifecycle: OrderLifecycle | null
+  assigningFocused: boolean
+  onAssignFocused: () => void
   onFocusAssignment: (orderId: number, assignments: LiveAssignment[]) => void
   onClearFocus: () => void
   orderWarehouseId: number
@@ -514,6 +518,9 @@ export function SpatialQueryPanel({
   streamError,
   focusedOrderId,
   focusedAssignments,
+  focusedLifecycle,
+  assigningFocused,
+  onAssignFocused,
   onFocusAssignment,
   onClearFocus,
   orderWarehouseId,
@@ -606,6 +613,9 @@ export function SpatialQueryPanel({
           streamError={streamError}
           focusedOrderId={focusedOrderId}
           focusedAssignments={focusedAssignments}
+          focusedLifecycle={focusedLifecycle}
+          assigningFocused={assigningFocused}
+          onAssignFocused={onAssignFocused}
           onFocusAssignment={onFocusAssignment}
           onClearFocus={onClearFocus}
         />

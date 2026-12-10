@@ -93,6 +93,7 @@ services:
       ORDERS_PER_SEC: ${ORDERS_PER_SEC:-0.2}
       LOOP: ${PRODUCER_LOOP:-true}
       AUTO_START: ${PRODUCER_AUTO_START:-false}
+      AUTO_ASSIGN: ${AUTO_ASSIGN:-true}
     ports:
       - "8090:8090"
 

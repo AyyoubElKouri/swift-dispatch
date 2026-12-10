@@ -9,9 +9,11 @@ import { SpatialQueryPanel } from "@/components/geofleet/SpatialQueryPanel"
 import type { LayerState } from "@/components/geofleet/MapCanvas"
 import {
   ApiError,
+  assignOrderDriver,
   createOrder,
   getIndexStatus,
   getLiveAssignments,
+  getOrderLifecycle,
   getOrderQuote,
   loadSpatialEntities,
   openLiveStream,
@@ -26,6 +28,7 @@ import type {
   LiveAssignment,
   LiveSnapshot,
   OrderDraft,
+  OrderLifecycle,
   OrderQuote,
 } from "@/lib/geofleet-types"
 import { I18nProvider, useI18n } from "@/lib/i18n"
@@ -111,6 +114,9 @@ function DispatchWorkspaceContent() {
     orderId: number
     assignments: LiveAssignment[]
   } | null>(null)
+  const [focusedLifecycle, setFocusedLifecycle] =
+    useState<OrderLifecycle | null>(null)
+  const [assigningFocused, setAssigningFocused] = useState(false)
   const [orderWarehouseId, setOrderWarehouseId] = useState(930001)
   const [orderDropoff, setOrderDropoff] = useState<Coord | null>(null)
   const [orderCustomerId, setOrderCustomerId] = useState<number | null>(null)
@@ -430,6 +436,37 @@ function DispatchWorkspaceContent() {
   }, [createdOrder])
 
   useEffect(() => {
+    const orderId = focusedDispatch?.orderId ?? null
+    let cancelled = false
+    let timer: ReturnType<typeof setInterval> | null = null
+    if (orderId !== null) {
+      const check = async () => {
+        try {
+          const lifecycle = await getOrderLifecycle(orderId)
+          if (cancelled) return
+          setFocusedLifecycle(lifecycle)
+          if (
+            (lifecycle.status === "DELIVERED" ||
+              lifecycle.status === "CANCELLED") &&
+            timer
+          ) {
+            clearInterval(timer)
+            timer = null
+          }
+        } catch {
+          // Keep the last known lifecycle; polling retries.
+        }
+      }
+      void check()
+      timer = setInterval(() => void check(), 2000)
+    }
+    return () => {
+      cancelled = true
+      if (timer) clearInterval(timer)
+    }
+  }, [focusedDispatch?.orderId])
+
+  useEffect(() => {
     const close = openLiveStream(
       (snap) => {
         setLiveSnapshot(snap)
@@ -461,10 +498,22 @@ function DispatchWorkspaceContent() {
     []
   )
 
-  const handleClearDispatchFocus = useCallback(
-    () => setFocusedDispatch(null),
-    []
-  )
+  const handleClearDispatchFocus = useCallback(() => {
+    setFocusedDispatch(null)
+    setFocusedLifecycle(null)
+  }, [])
+
+  const handleAssignFocused = useCallback(async () => {
+    if (assigningFocused || !focusedDispatch) return
+    setAssigningFocused(true)
+    try {
+      setFocusedLifecycle(await assignOrderDriver(focusedDispatch.orderId))
+    } catch {
+      // Polling refreshes the lifecycle (e.g. auto-assigned meanwhile).
+    } finally {
+      setAssigningFocused(false)
+    }
+  }, [assigningFocused, focusedDispatch])
 
   const dispatchFocus = useMemo<DispatchFocus | null>(() => {
     if (!focusedDispatch) return null
@@ -503,8 +552,16 @@ function DispatchWorkspaceContent() {
         rank: assignment.rank,
         distanceM: assignment.distanceM,
       })),
+      status:
+        focusedLifecycle?.orderId === focusedDispatch.orderId
+          ? focusedLifecycle.status
+          : undefined,
+      driverId:
+        focusedLifecycle?.orderId === focusedDispatch.orderId
+          ? focusedLifecycle.driverId
+          : null,
     }
-  }, [entities, focusedDispatch])
+  }, [entities, focusedDispatch, focusedLifecycle])
 
   const orderDraft = useMemo<OrderDraft | null>(() => {
     const warehouse = entities?.warehouses.find(
@@ -577,6 +634,9 @@ function DispatchWorkspaceContent() {
               streamError={streamError}
               focusedOrderId={focusedDispatch?.orderId ?? null}
               focusedAssignments={focusedDispatch?.assignments ?? []}
+              focusedLifecycle={focusedLifecycle}
+              assigningFocused={assigningFocused}
+              onAssignFocused={() => void handleAssignFocused()}
               onFocusAssignment={handleFocusAssignment}
               onClearFocus={handleClearDispatchFocus}
               orderWarehouseId={orderWarehouseId}

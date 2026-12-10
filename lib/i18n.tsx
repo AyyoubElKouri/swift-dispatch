@@ -152,6 +152,17 @@ const fr: Dict = {
   "live.sentOrders": "Commandes envoyées",
   "live.error": "Flux indisponible",
   "live.dispatchFlow": "Comment un chauffeur est trouvé",
+  "lifecycle.status": "Statut de la commande",
+  "lifecycle.pending": "En attente",
+  "lifecycle.assigned": "Assignée",
+  "lifecycle.picked_up": "Récupérée",
+  "lifecycle.in_transit": "En transit",
+  "lifecycle.delivered": "Livrée",
+  "lifecycle.cancelled": "Annulée",
+  "lifecycle.assign": "Assigner le meilleur chauffeur",
+  "lifecycle.assigning": "Assignation…",
+  "lifecycle.autoNote":
+    "Le meilleur chauffeur éligible du top 3 est assigné automatiquement, puis roule jusqu’à l’entrepôt et jusqu’au client.",
   "flow.explain":
     "Les chauffeurs publient leur position en continu. Une commande est créée d’un entrepôt vers un client ; Sedona cherche les chauffeurs disponibles autour de l’entrepôt, les classe par distance puis publie les 3 meilleurs.",
   "flow.model":
@@ -400,6 +411,17 @@ const en: Dict = {
   "live.sentOrders": "Orders sent",
   "live.error": "Stream unavailable",
   "live.dispatchFlow": "How a driver is found",
+  "lifecycle.status": "Order status",
+  "lifecycle.pending": "Pending",
+  "lifecycle.assigned": "Assigned",
+  "lifecycle.picked_up": "Picked up",
+  "lifecycle.in_transit": "In transit",
+  "lifecycle.delivered": "Delivered",
+  "lifecycle.cancelled": "Cancelled",
+  "lifecycle.assign": "Assign best driver",
+  "lifecycle.assigning": "Assigning…",
+  "lifecycle.autoNote":
+    "The best eligible driver from the top 3 is assigned automatically, then drives to the warehouse and to the customer.",
   "flow.explain":
     "Drivers publish their position continuously. An order goes from a warehouse to a customer; Sedona finds AVAILABLE drivers around the warehouse, ranks them by distance and publishes the top 3.",
   "flow.model": "Continuous driver positions · order from warehouse → customer",
@@ -639,6 +661,17 @@ const ar: Dict = {
   "live.sentOrders": "الطلبات المرسلة",
   "live.error": "البث غير متاح",
   "live.dispatchFlow": "كيف يتم العثور على السائق",
+  "lifecycle.status": "حالة الطلب",
+  "lifecycle.pending": "قيد الانتظار",
+  "lifecycle.assigned": "تم التعيين",
+  "lifecycle.picked_up": "تم الاستلام",
+  "lifecycle.in_transit": "قيد النقل",
+  "lifecycle.delivered": "تم التسليم",
+  "lifecycle.cancelled": "ملغي",
+  "lifecycle.assign": "تعيين أفضل سائق",
+  "lifecycle.assigning": "جارٍ التعيين…",
+  "lifecycle.autoNote":
+    "يتم تعيين أفضل سائق مؤهل من بين الثلاثة الأوائل تلقائياً، ثم يقود إلى المستودع وإلى العميل.",
   "flow.explain":
     "ينشر السائقون مواقعهم باستمرار. يُنشأ الطلب من مستودع إلى عميل؛ يبحث Sedona عن السائقين المتاحين حول المستودع، ثم يرتبهم حسب المسافة وينشر أفضل 3.",
   "flow.model": "مواقع السائقين مستمرة · الطلب من المستودع → العميل",
